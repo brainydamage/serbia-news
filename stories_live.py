@@ -27,6 +27,7 @@ import re
 import sys
 import time
 import traceback
+import unicodedata
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -326,7 +327,7 @@ def step_of(system: str) -> str:
     return {stories.SYSTEM_PROMPT: "раскладка", stories.RECHECK_PROMPT: "перепроверка", stories.MERGE_PROMPT: "склейка",
             stories.LINES_PROMPT: "деление", NAME_PROMPT: "имена", stories.CARD_PROMPT: "карточки",
             stories_audit.AUDIT_PROMPT: "аудит", stories_audit.PARTS_PROMPT: "аудит", stories_audit.PLACE_PROMPT: "аудит",
-            stories_audit.ADVICE_PROMPT: "аудит", SR_HEAD_PROMPT: "заголовки sr", EPISODE_PROMPT: "эпизоды"}.get(system, "другое")
+            stories_audit.ADVICE_PROMPT: "аудит", SR_HEAD_PROMPT: "заголовки sr", SLUG_PROMPT: "адреса", EPISODE_PROMPT: "эпизоды"}.get(system, "другое")
 
 
 def spender(state: dict, day: str):
@@ -695,6 +696,11 @@ def run(archive: dict, sections: dict) -> None:
     except Exception as exc:  # noqa: BLE001 — без перевода /sr/plot/ покажет оригинальный заголовок
         traceback.print_exc()
         print(f"Сюжеты: заголовки по-сербски не переведены — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
+    try:
+        name_slugs(state, vectors, ask)
+    except Exception as exc:  # noqa: BLE001 — без слова адрес темы остаётся sNNN, в следующую сборку попробуем снова
+        traceback.print_exc()
+        print(f"Сюжеты: адреса тем не придуманы — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
     # сводка за сутки в @vestomat_daily — вечером, раз в день (daily.py); до сохранения: отметка «отправлено» — в состоянии
     daily.post(state, vectors, now, LOCAL_TZ, spend)
     # срочное в @vestomat_live — каждую сборку, если тема резко пошла и модель сочла её срочной (live.py)
@@ -1230,6 +1236,85 @@ def sr_headlines(state: dict, vectors: dict, ask) -> int:
             if k.isdigit() and int(k) < len(todo) and h["text"].strip():
                 cache[todo[int(k)]] = stories.clean_name(h["text"])
     state["sr_heads"] = {ru: cache[ru] for ru in heads if ru in cache}
+    return len(todo)
+
+
+# Адрес страницы темы — слово по смыслу названия (/ru/plot/predsednicki-izbori-27-decembra/), а не номер sNNN. Слово
+# придумывает модель (SLUG_PROMPT, тот же Haiku и тот же шаг сборки, что у перевода заголовков) по сербскому названию темы
+# один раз, когда у темы появилось настоящее название, и записывает в state["slugs"] — больше не меняется, даже если
+# тему переименуют: адрес, которым поделились, остаётся прежним. Со старого sNNN на странице остаётся перенаправление
+SLUG_PROMPT = """Ты придумываешь адреса страниц (slug) для тем агрегатора новостей о Сербии.
+Вход — JSON: themes — темы, id вида T…, title — название темы по-сербски, латиницей.
+Для каждой верни slug — короткий адрес по смыслу названия: 2–5 слов, только латинские буквы a–z, цифры и дефисы, всё
+строчными, слова через дефис; без диакритики (č, ć → c, š → s, ž → z, đ → dj), без кавычек и знаков препинания; предлоги
+и союзы опускай, если смысл не теряется. Только суть темы — кто или что и что произошло («predsednicki-izbori-27-decembra»,
+«hapsenje-urednika-informera», «pozar-u-tehnomaniji»), нейтрально, без оценок и кликбейта. Не длиннее 50 символов. Дата и
+число — только если они часть сути."""
+SLUG_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "slugs": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "slug": {"type": "string"}},
+                "required": ["id", "slug"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["slugs"],
+    "additionalProperties": False,
+}
+SLUG_MAX = 50
+
+
+def clean_slug(text: str) -> str:
+    """Приводит слово адреса к a–z, 0–9 и дефисам, не длиннее SLUG_MAX (по границе слова). Пусто, если вышло слишком
+    коротко или похоже на номер сюжета (sNNN)."""
+    text = text.lower().replace("đ", "dj")
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    words = [w for w in re.sub(r"[^a-z0-9]+", "-", text).split("-") if w]
+    out = ""
+    for w in words:
+        if len(out) + len(w) + (1 if out else 0) > SLUG_MAX:
+            break
+        out = f"{out}-{w}" if out else w
+    return "" if len(out) < 3 or re.fullmatch(r"s\d+", out) else out
+
+
+def name_slugs(state: dict, vectors: dict, ask) -> int:
+    """Слово адреса для тем страницы, у которых его ещё нет (SLUG_PROMPT). Только темы с настоящим названием и его
+    сербским переводом: до того адрес — sNNN. Не ответила модель или слово негодное — берём первые слова названия
+    (clean_slug). Слово уникально среди всех тем (повтор — суффикс -2, -3). Возвращает, сколько слов выдали."""
+    shown, _, _ = page_stories(state, state["built"])
+    slugs = state.setdefault("slugs", {})
+    titles = {}
+    for sid in shown:
+        if sid in slugs or not state.get("names", {}).get(sid):
+            continue
+        title = state.get("sr_heads", {}).get(headline_of(state, vectors, state["stories"][sid]["urls"]))
+        if title:
+            titles[sid] = title
+    if not titles:
+        return 0
+    todo = list(titles)
+    content = json.dumps({"themes": [{"id": f"T{k}", "title": titles[sid]} for k, sid in enumerate(todo)]}, ensure_ascii=False)
+    answer, _ = ask(SLUG_PROMPT, content, SLUG_SCHEMA)
+    asked = {}
+    for h in answer["slugs"]:
+        k = h["id"][1:]
+        if k.isdigit() and int(k) < len(todo):
+            asked[todo[int(k)]] = clean_slug(h["slug"])
+    used = set(slugs.values())
+    for sid in todo:
+        base = asked.get(sid) or clean_slug(" ".join(titles[sid].split()[:5])) or sid
+        slug, n = base, 2
+        while slug in used:
+            slug, n = f"{base}-{n}", n + 1
+        slugs[sid] = slug
+        used.add(slug)
+    state["slugs"] = {sid: sl for sid, sl in slugs.items() if sid in state["stories"]}
     return len(todo)
 
 
@@ -1886,6 +1971,9 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
     camp_order = core + [s["id"] for s in config["sections"] if s["id"] not in core]
     shown, _, _ = page_stories(state, now)
     shifts = rank_shifts(state, shown, now)
+    slugs = state.get("slugs", {})
+    slug_of = lambda sid: slugs.get(sid) or sid  # noqa: E731 — адрес темы: слово по смыслу, пока нет — номер
+    redirects = {}  # sid → (куда, og-теги) для страниц-перенаправлений со старых адресов sNNN
     sr_heads = state.get("sr_heads", {})
 
     def local(iso: str, fmt: str) -> str:
@@ -2005,16 +2093,16 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
             outlets = len({it["source"] for it in items})
             meta = (f'{count(len(urls), *L["news"])} · {count(outlets, *L["outlets"])} · '
                     f'{L["since"]} {local(story["created"], "%d.%m.")}')
-            more = (f'<a class="all" href="{sid}/" target="_blank">{L["all"]} {count(len(urls), *L["news"])} →</a>'
-                    if len(news) > SR_FIRST else f'<a class="all" href="{sid}/" target="_blank">{L["page"]} →</a>')
+            more = (f'<a class="all" href="{slug_of(sid)}/" target="_blank">{L["all"]} {count(len(urls), *L["news"])} →</a>'
+                    if len(news) > SR_FIRST else f'<a class="all" href="{slug_of(sid)}/" target="_blank">{L["page"]} →</a>')
             preview = news[:SR_FIRST]  # самые свежие
             cards.append(
-                f'<article class="story" id="{sid}"><div class="lhs"><h2><span class="rank">{k}</span><a href="{sid}/" '
+                f'<article class="story" id="{sid}"><div class="lhs"><h2><span class="rank">{k}</span><a href="{slug_of(sid)}/" '
                 f'target="_blank">{e(title)}</a></h2><div class="indent"><p class="meta">{meta}</p>{balance}</div></div>'
                 f'<div class="rhs indent"><ul class="items">{"".join(row(u) for u in preview)}</ul>{more}</div></article>')
             if lang == "sr":  # для главной: обоих языков сразу, новости — свежие SR_FIRST
                 stories_data.append({
-                    "id": sid, "news": len(urls), "outlets": outlets, "created": story["created"], "shift": shifts[sid],
+                    "id": sid, "slug": slug_of(sid), "news": len(urls), "outlets": outlets, "created": story["created"], "shift": shifts[sid],
                     "title": {"sr": title, "ru": ru_head}, "wrote": [c for c in core if per_camp.get(c)],
                     "others": [c for c, _ in camps if c not in core],
                     "items": [{"url": u, "source": state["items"][u]["source"], "section": state["items"][u]["section"],
@@ -2086,9 +2174,9 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
             sides_card = [(c, camp_names.get(c, c), bool(per_camp.get(c))) for c in core]
             card_stats = f'{count(outlets, *L["outlets"])} · {count(len(urls), *L["news"])}'
             card_ver = hashlib.md5(json.dumps([title, card_stats, sides_card], ensure_ascii=False).encode()).hexdigest()[:8]
-            page_url = f"{SITE_URL}/{lang}/plot/{sid}/"
+            page_url = f"{SITE_URL}/{lang}/plot/{slug_of(sid)}/"
             has_card = theme_card.render(
-                L["dir"] / sid / "card.png", title=title, kicker=L["kicker"], stats=card_stats, label=L["wrote"],
+                L["dir"] / slug_of(sid) / "card.png", title=title, kicker=L["kicker"], stats=card_stats, label=L["wrote"],
                 sides=sides_card, silent=L["silent"], footer=L["card_foot"], url=f"vestomat.rs/{lang}")
             og = (f'<meta property="og:type" content="article"><meta property="og:site_name" content="Vestomat">'
                   f'<meta property="og:title" content="{e(title)}"><meta property="og:url" content="{page_url}">'
@@ -2098,9 +2186,10 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
                      f'<meta name="twitter:card" content="summary_large_image">' if has_card else ""))
             share = (f'<button class="share" type="button" data-url="{page_url}" data-title="{e(title)}" data-lang="{lang}">'
                      f'{L["share"]}</button>')
-            prev = f'<a href="../{shown[k - 2]}/">← {L["prev"]}</a>' if k > 1 else "<span></span>"
-            after = f'<a href="../{shown[k]}/">{L["next"]} →</a>' if k < len(shown) else "<span></span>"
-            pages[sid] = f"""{head(f"{title} — Vestomat", f"{sid}/", og)}
+            prev = f'<a href="../{slug_of(shown[k - 2])}/">← {L["prev"]}</a>' if k > 1 else "<span></span>"
+            after = f'<a href="../{slug_of(shown[k])}/">{L["next"]} →</a>' if k < len(shown) else "<span></span>"
+            redirects[sid] = (page_url, title, og)
+            pages[sid] = f"""{head(f"{title} — Vestomat", f"{slug_of(sid)}/", og)}
 <a class="back" href="{L["home"]}#teme">← {L["title"]}</a>
 <h1>{e(title)}</h1>
 <p class="meta">{k}. {L["nth"]} · {meta} · {L["last"]} {local(story["updated"], "%d.%m.")} {L["at"]} {local(story["updated"], "%H:%M")} {share}</p>
@@ -2122,8 +2211,17 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
         with_plate = lambda text: text.replace("</body>", plate(text) + "</body>")  # noqa: E731
         (L["dir"] / "index.html").write_text(with_plate(page), "utf-8")
         for sid, text in pages.items():
-            (L["dir"] / sid).mkdir(exist_ok=True)
-            (L["dir"] / sid / "index.html").write_text(with_plate(text), "utf-8")
+            (L["dir"] / slug_of(sid)).mkdir(exist_ok=True)
+            (L["dir"] / slug_of(sid) / "index.html").write_text(with_plate(text), "utf-8")
+            if slug_of(sid) != sid:  # старый адрес sNNN ведёт на новый; og — чтобы превью ссылки не пропало
+                target, title, og = redirects[sid]
+                (L["dir"] / sid).mkdir(exist_ok=True)
+                (L["dir"] / sid / "index.html").write_text(
+                    f'<!doctype html><html lang="{L["html_lang"]}"><head><meta charset="utf-8">'
+                    f'<meta name="robots" content="noindex,nofollow"><title>{e(title)} — Vestomat</title>{og}'
+                    f'<link rel="canonical" href="{target}"><meta http-equiv="refresh" content="0;url={target}"></head>'
+                    f'<body><a href="{target}">{e(title)}</a>'
+                    f'<script>location.replace({json.dumps(target)} + location.search + location.hash)</script></body></html>', "utf-8")
     THEMES_FILE.write_text(json.dumps({"built": now, "stories": stories_data}, ensure_ascii=False), "utf-8")
 
 

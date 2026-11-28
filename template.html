@@ -1534,7 +1534,7 @@ function renderThemes() {
       const src = srcByName.get(x.source) || { name: x.source, section: x.section, lang: "sr" };
       return renderItem({ url: x.url, title: x.sr, date: x.date, ru: { title: x.ru } }, src, { showSource: true });
     }));
-    const link = `${base}${s.id}/`;
+    const link = `${base}${s.slug || s.id}/`;
     wrap.append(h("article", { class: "theme", id: `theme-${s.id}` },
       h("div", { class: "theme-lhs" },
         h("h2", {}, h("span", { class: "rank" }, String(k + 1)),
