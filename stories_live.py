@@ -38,6 +38,7 @@ import daily
 import live
 import stories
 import stories_audit
+import theme_card
 import translate
 
 ROOT = Path(__file__).parent
@@ -1283,6 +1284,8 @@ h1{margin:14px 0 4px;font-size:32px;font-weight:900;color:var(--strong);line-hei
 .seg button{border:0;background:none;padding:5px 14px;border-radius:20px;cursor:pointer;font:inherit;font-size:14px;color:var(--muted)}
 .seg button[aria-pressed=true]{background:var(--strong);color:var(--bg);font-weight:700}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 4px}
+.share{border:1.5px solid var(--soft);background:var(--bg);color:var(--text);border-radius:20px;padding:2px 12px;margin-left:6px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+.share:hover{border-color:var(--muted)}
 .chip{border:1.5px solid var(--soft);background:var(--bg);color:var(--text);border-radius:20px;padding:3px 12px 3px 9px;font:inherit;font-size:14px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 .chip:hover{border-color:var(--muted)}
 .chip.none{cursor:default;opacity:.55;font-weight:400}.chip.none:hover{border-color:var(--soft)}
@@ -1427,6 +1430,15 @@ if (PLATE.lang === "sr") {
 </script>
 <script data-goatcounter="https://vestomat.goatcounter.com/count" async src="https://gc.zgo.at/count.v5.js"
         integrity="sha384-atnOLvQb9t+jTSipvd75X2yginT4PjVbqDdlJAmxMm+wYElFmeR6EmLP5bYeoRVQ" crossorigin="anonymous"></script>"""
+# «Поделиться» на странице темы: системное меню на телефоне, на компьютере — окно Telegram; ссылка ведёт на страницу
+# темы, а мессенджер сам подтянет карточку из og:image
+SHARE_SCRIPT = """<script>
+document.querySelectorAll('.share').forEach(b => b.addEventListener('click', () => {
+  const url = b.dataset.url, title = b.dataset.title;
+  if (navigator.share) navigator.share({title, url}).catch(() => {});
+  else window.open('https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent(title), '_blank', 'noopener');
+}));
+</script>"""
 SR_HEAD = """<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">{robots}
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#282c35" media="(prefers-color-scheme: dark)">
@@ -1673,7 +1685,8 @@ READER = {
         "info": {"din": "din", "city": "Beograd", "air": "vazduh", "rateHint": "Srednji kurs NBS za",
                  "airHint": "Evropski indeks kvaliteta vazduha", "updated": "ažurirano", "outlets": SR_OUTLETS,
                  "aqi": ["dobar", "prihvatljiv", "umeren", "loš", "veoma loš", "izuzetno loš"]}, "updated": "ažurirano", "at": "u",
-        "since": "od", "all": "Sve", "page": "Stranica teme", "wrote": "Pisali su:", "silent": "nisu pisali",
+        "since": "od", "all": "Sve", "page": "Stranica teme", "wrote": "Pisali su:", "silent": "nisu pisali", "kicker": "Kako o tome pišu u Srbiji",
+        "card_foot": "Jedna vest očima različitih medija", "share": "Podeli",
         "others": "Ostali mediji:", "nth": "tema dana", "last": "poslednja", "by_time": "Po vremenu",
         "by_side": "Po stranama", "by_ep": "Po događajima", "more": "Još", "less": "Skupi", "prev": "Prethodna tema", "next": "Sledeća tema",
         "none": "Još nema tema.", "min": "min", "h": "h",
@@ -1688,7 +1701,8 @@ READER = {
         "info": {"din": "дин", "city": "Белград", "air": "воздух", "rateHint": "Средний курс Народного банка Сербии на",
                  "airHint": "Европейский индекс качества воздуха", "updated": "обновлено", "outlets": OUTLETS,
                  "aqi": ["хороший", "приемлемый", "умеренный", "плохой", "очень плохой", "крайне плохой"]}, "updated": "обновлено", "at": "в",
-        "since": "с", "all": "Все", "page": "Страница темы", "wrote": "Писали:", "silent": "не писали",
+        "since": "с", "all": "Все", "page": "Страница темы", "wrote": "Писали:", "silent": "не писали", "kicker": "Как об этом пишут в Сербии",
+        "card_foot": "Одна новость глазами разных изданий", "share": "Поделиться",
         "others": "Остальные издания:", "nth": "тема дня", "last": "последняя", "by_time": "По времени",
         "by_side": "По сторонам", "by_ep": "По сюжетам", "more": "Ещё", "less": "Свернуть", "prev": "Предыдущая тема", "next": "Следующая тема",
         "none": "Тем пока нет.", "min": "мин", "h": "ч",
@@ -1697,6 +1711,7 @@ READER = {
                    "ноября", "декабря"],
     },
 }
+SITE_URL = "https://vestomat.rs"
 THEMES_FILE = ROOT / "site" / "themes.json"
 
 
@@ -1903,7 +1918,7 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
             return f"{L['days'][d.weekday()].capitalize()}, {d.day} {L['months'][d.month - 1]}" if lang == "ru" else \
                 f"{L['days'][d.weekday()].capitalize()}, {d.day}. {L['months'][d.month - 1]}"
 
-        def head(title: str, here: str) -> str:
+        def head(title: str, here: str, og: str = "") -> str:
             """Шапка — как на главной: иконка и название сайта, язык, вид («Темы» выбран). here — путь этой страницы
             внутри /{lang}/plot/, переключатель языка ведёт на ту же страницу другого языка"""
             home = L["home"]
@@ -1926,7 +1941,7 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
                     f'<button class="search-clear" id="q-clear" type="button" hidden>×</button></span></div></div></div></header>'
                     f'<button class="to-top" id="to-top" type="button" hidden title="{L["to_top"]}" aria-label="{L["to_top"]}">↑</button>')
             # в поиске — только хабы /sr/plot/ и /ru/plot/: адрес вечный, а страница темы пропадает (404), когда тема уходит
-            robots = "" if not here else '<meta name="robots" content="noindex,nofollow">'
+            robots = ("" if not here else '<meta name="robots" content="noindex,nofollow">') + og
             return SR_HEAD.format(title=e(title), style=plate_css + SR_STYLE, lang=L["html_lang"], site=site, robots=robots)
 
         script = (SR_SCRIPT.replace("MIN", L["min"]).replace("HOURS", L["h"])
@@ -2037,12 +2052,28 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
                         f'{by_days(sorted(members, key=lambda u: (when(u), state["items"][u]["n"]), reverse=True))}'
                         f'<button class="ep-more" type="button"></button></section>')
             by_ep = "".join(episode(ep, m) for ep, m in eps)
+            # карточка для превью ссылки (Telegram, WhatsApp): og:image с версией — мессенджеры кэшируют превью
+            sides_card = [(c, camp_names.get(c, c), bool(per_camp.get(c))) for c in core]
+            card_stats = f'{count(outlets, *L["outlets"])} · {count(len(urls), *L["news"])}'
+            card_ver = hashlib.md5(json.dumps([title, card_stats, sides_card], ensure_ascii=False).encode()).hexdigest()[:8]
+            page_url = f"{SITE_URL}/{lang}/plot/{sid}/"
+            has_card = theme_card.render(
+                L["dir"] / sid / "card.png", title=title, kicker=L["kicker"], stats=card_stats, label=L["wrote"],
+                sides=sides_card, silent=L["silent"], footer=L["card_foot"], url=f"vestomat.rs/{lang}")
+            og = (f'<meta property="og:type" content="article"><meta property="og:site_name" content="Vestomat">'
+                  f'<meta property="og:title" content="{e(title)}"><meta property="og:url" content="{page_url}">'
+                  f'<meta property="og:description" content="{e(card_stats)}">'
+                  + (f'<meta property="og:image" content="{page_url}card.png?v={card_ver}">'
+                     f'<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'
+                     f'<meta name="twitter:card" content="summary_large_image">' if has_card else ""))
+            share = (f'<button class="share" type="button" data-url="{page_url}" data-title="{e(title)}">'
+                     f'{L["share"]}</button>')
             prev = f'<a href="../{shown[k - 2]}/">← {L["prev"]}</a>' if k > 1 else "<span></span>"
             after = f'<a href="../{shown[k]}/">{L["next"]} →</a>' if k < len(shown) else "<span></span>"
-            pages[sid] = f"""{head(f"{title} — Vestomat", f"{sid}/")}
+            pages[sid] = f"""{head(f"{title} — Vestomat", f"{sid}/", og)}
 <a class="back" href="{L["home"]}#teme">← {L["title"]}</a>
 <h1>{e(title)}</h1>
-<p class="meta">{k}. {L["nth"]} · {meta} · {L["last"]} {local(story["updated"], "%d.%m.")} {L["at"]} {local(story["updated"], "%H:%M")}</p>
+<p class="meta">{k}. {L["nth"]} · {meta} · {L["last"]} {local(story["updated"], "%d.%m.")} {L["at"]} {local(story["updated"], "%H:%M")} {share}</p>
 {"" if chips else balance}
 <div class="seg" role="group">{f'<button data-show="eps" aria-pressed="true">{L["by_ep"]}</button>' if eps else ""}<button data-show="time" aria-pressed="{"false" if eps else "true"}">{L["by_time"]}</button><button data-show="camps" aria-pressed="false">{L["by_side"]}</button></div>
 {chips}
@@ -2050,7 +2081,7 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
 <div data-view="time" class="narrow"{" hidden" if eps else ""}>{"".join(by_day)}</div>
 <div data-view="camps" class="cols" hidden>{by_camp}</div>
 <nav class="nav">{prev}{after}</nav>
-</div>{script}</body></html>"""
+</div>{script}{SHARE_SCRIPT}</body></html>"""
 
         page = f"""{head(f"{L['title']} — Vestomat", "")}
 <h1>{L["title"]}</h1>

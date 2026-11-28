@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#282c35" media="(prefers-color-scheme: dark)">
+<title>404 — Vestomat</title>
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+:root{--bg:#fff;--text:#333;--strong:#000;--muted:#6b6e76;--soft:#d9dbe0}
+@media (prefers-color-scheme:dark){:root{--bg:#282c35;--text:#ddd;--strong:#fff;--muted:#9a9ca3;--soft:#383d49}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg);color:var(--text);font:17px/1.5 Nunito,system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:480px}
+.brand{display:flex;align-items:center;gap:10px;margin-bottom:28px;font-weight:700;color:var(--strong);text-decoration:none}
+.brand img{width:28px;height:28px}
+.code{font-size:14px;font-weight:700;color:var(--muted);letter-spacing:.06em}
+h1{margin:4px 0 12px;font-size:28px;line-height:1.2;color:var(--strong)}
+p{margin:0 0 22px}
+.btns{display:flex;flex-wrap:wrap;gap:10px}
+.btns a{padding:8px 18px;border-radius:20px;border:1.5px solid var(--soft);color:var(--text);font-weight:700;text-decoration:none}
+.btns a.main{background:var(--strong);border-color:var(--strong);color:var(--bg)}
+.btns a:hover{border-color:var(--muted)}
+.lang+.lang{margin-top:44px;padding-top:28px;border-top:1px solid var(--soft)}
+</style>
+</head>
+<body>
+<main>
+<a class="brand" href="/"><img src="/icon.svg" alt="">Vestomat</a>
+
+<section class="lang" id="ru" lang="ru">
+<div class="code">404</div>
+<h1>Такой страницы нет</h1>
+<p>Если это ссылка на тему, она, скорее всего, уже ушла из топа: темы остаются на сайте, пока о них пишут. Актуальные — на странице тем.</p>
+<div class="btns"><a class="main" href="/ru/plot/">Актуальные темы</a><a href="/ru/">На главную</a></div>
+</section>
+
+<section class="lang" id="sr" lang="sr-Latn">
+<div class="code">404</div>
+<h1>Ova stranica ne postoji</h1>
+<p>Ako je ovo veza ka temi, verovatno više nije među glavnim: teme ostaju na sajtu dok se o njima piše. Aktuelne su na stranici tema.</p>
+<div class="btns"><a class="main" href="/sr/plot/">Aktuelne teme</a><a href="/">Na početnu</a></div>
+</section>
+</main>
+<script>
+// Язык — по адресу, на который шли (/sr/… или /ru/…); без префикса — русский, если браузер русский, иначе сербский.
+// Без скриптов видны оба блока
+(function () {
+  var p = location.pathname, sr = /^\/sr(\/|$)/.test(p) ? true : /^\/ru(\/|$)/.test(p) ? false : !/^ru/i.test(navigator.language || '');
+  var keep = sr ? 'sr' : 'ru', drop = sr ? 'ru' : 'sr';
+  document.getElementById(drop).hidden = true;
+  document.documentElement.lang = keep === 'sr' ? 'sr-Latn' : 'ru';
+  document.title = '404 — Vestomat';
+})();
+</script>
+</body>
+</html>
