@@ -1284,8 +1284,6 @@ h1{margin:14px 0 4px;font-size:32px;font-weight:900;color:var(--strong);line-hei
 .seg button{border:0;background:none;padding:5px 14px;border-radius:20px;cursor:pointer;font:inherit;font-size:14px;color:var(--muted)}
 .seg button[aria-pressed=true]{background:var(--strong);color:var(--bg);font-weight:700}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 4px}
-.share{border:1.5px solid var(--soft);background:var(--bg);color:var(--text);border-radius:20px;padding:2px 12px;margin-left:6px;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
-.share:hover{border-color:var(--muted)}
 .chip{border:1.5px solid var(--soft);background:var(--bg);color:var(--text);border-radius:20px;padding:3px 12px 3px 9px;font:inherit;font-size:14px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
 .chip:hover{border-color:var(--muted)}
 .chip.none{cursor:default;opacity:.55;font-weight:400}.chip.none:hover{border-color:var(--soft)}
@@ -1363,6 +1361,16 @@ TEMPLATE_FILE = ROOT / "template.html"
 ARTICLES_FILE = ROOT / "cache" / "articles.json"  # essences.py: у каких новостей worker знает текст статьи ("tx")
 
 
+def share_parts() -> tuple[str, str]:
+    """«Поделиться» — тот же код и стили, что на главной (метки /*share*/ и /*share-css*/ в template.html)."""
+    text = TEMPLATE_FILE.read_text("utf-8")
+    js = re.findall(r"/\*share\*/(.*?)/\*/share\*/", text, re.S)
+    css = re.findall(r"/\*share-css\*/(.*?)/\*/share-css\*/", text, re.S)
+    if len(js) != 1 or len(css) != 1:
+        raise ValueError(f"template.html: меток «Поделиться» {len(js)} js и {len(css)} css, ждали по одной")
+    return css[0], js[0]
+
+
 def plate_parts() -> tuple[str, str]:
     """Плашка новости — тот же код и те же стили, что на главной: куски template.html между метками /*plate*/ и
     /*plate-css*/. Так страница темы не расходится с главной, когда плашку меняют."""
@@ -1430,15 +1438,6 @@ if (PLATE.lang === "sr") {
 </script>
 <script data-goatcounter="https://vestomat.goatcounter.com/count" async src="https://gc.zgo.at/count.v5.js"
         integrity="sha384-atnOLvQb9t+jTSipvd75X2yginT4PjVbqDdlJAmxMm+wYElFmeR6EmLP5bYeoRVQ" crossorigin="anonymous"></script>"""
-# «Поделиться» на странице темы: системное меню на телефоне, на компьютере — окно Telegram; ссылка ведёт на страницу
-# темы, а мессенджер сам подтянет карточку из og:image
-SHARE_SCRIPT = """<script>
-document.querySelectorAll('.share').forEach(b => b.addEventListener('click', () => {
-  const url = b.dataset.url, title = b.dataset.title;
-  if (navigator.share) navigator.share({title, url}).catch(() => {});
-  else window.open('https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent(title), '_blank', 'noopener');
-}));
-</script>"""
 SR_HEAD = """<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">{robots}
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#282c35" media="(prefers-color-scheme: dark)">
@@ -1876,6 +1875,9 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
 
     stories_data = []
     plate_css, plate_js = plate_parts()
+    share_css, share_js = share_parts()
+    share_script = ("<script>" + share_js + "document.querySelectorAll('.share').forEach(b => b.addEventListener('click', () => "
+                    "shareLink(b.dataset.url, b.dataset.title, 'share-theme', b.dataset.lang, b)));</script>")
     try:
         texts = json.loads(ARTICLES_FILE.read_text("utf-8"))
     except (OSError, ValueError):
@@ -1942,7 +1944,7 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
                     f'<button class="to-top" id="to-top" type="button" hidden title="{L["to_top"]}" aria-label="{L["to_top"]}">↑</button>')
             # в поиске — только хабы /sr/plot/ и /ru/plot/: адрес вечный, а страница темы пропадает (404), когда тема уходит
             robots = ("" if not here else '<meta name="robots" content="noindex,nofollow">') + og
-            return SR_HEAD.format(title=e(title), style=plate_css + SR_STYLE, lang=L["html_lang"], site=site, robots=robots)
+            return SR_HEAD.format(title=e(title), style=plate_css + share_css + SR_STYLE, lang=L["html_lang"], site=site, robots=robots)
 
         script = (SR_SCRIPT.replace("MIN", L["min"]).replace("HOURS", L["h"])
                   + HEADER_SCRIPT.replace("/*CFG*/", json.dumps({"lang": lang, **L["info"]}, ensure_ascii=False)))
@@ -2066,7 +2068,7 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
                   + (f'<meta property="og:image" content="{page_url}card.png?v={card_ver}">'
                      f'<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'
                      f'<meta name="twitter:card" content="summary_large_image">' if has_card else ""))
-            share = (f'<button class="share" type="button" data-url="{page_url}" data-title="{e(title)}">'
+            share = (f'<button class="share" type="button" data-url="{page_url}" data-title="{e(title)}" data-lang="{lang}">'
                      f'{L["share"]}</button>')
             prev = f'<a href="../{shown[k - 2]}/">← {L["prev"]}</a>' if k > 1 else "<span></span>"
             after = f'<a href="../{shown[k]}/">{L["next"]} →</a>' if k < len(shown) else "<span></span>"
@@ -2081,7 +2083,7 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
 <div data-view="time" class="narrow"{" hidden" if eps else ""}>{"".join(by_day)}</div>
 <div data-view="camps" class="cols" hidden>{by_camp}</div>
 <nav class="nav">{prev}{after}</nav>
-</div>{script}{SHARE_SCRIPT}</body></html>"""
+</div>{script}{share_script}</body></html>"""
 
         page = f"""{head(f"{L['title']} — Vestomat", "")}
 <h1>{L["title"]}</h1>

@@ -346,11 +346,19 @@ dialog.report::backdrop { background: rgb(0 0 0 / .35); }
 .theme h2 a:hover { color: var(--hover); }
 .theme .rank { flex: none; min-width: 22px; color: var(--faint); font-weight: 900; }
 .theme-indent { margin-left: 34px; }
-.share, .subscribe a.btn { border: 1.5px solid var(--soft); background: var(--bg); color: var(--text); border-radius: 20px; padding: 2px 12px; margin-left: 6px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none; white-space: nowrap; }
-.share:hover, .subscribe a.btn:hover { border-color: var(--muted); }
-.subscribe { max-width: 1260px; margin: 14px auto 12px; padding: 0 20px; color: var(--muted); font-size: 14px; }
-.subscribe a.btn { margin-left: 2px; color: var(--strong); }
-@media (max-width: 640px) { .subscribe { padding: 0 16px; } }
+/*share-css*/
+.share { border: 1.5px solid var(--soft); background: var(--bg); color: var(--text); border-radius: 20px; padding: 2px 12px; margin-left: 6px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none; white-space: nowrap; }
+.share:hover { border-color: var(--muted); }
+.share-menu { position: absolute; z-index: 50; min-width: 190px; display: flex; flex-direction: column; padding: 6px; background: var(--bg); border: 1px solid var(--soft); border-radius: 12px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
+.share-menu a, .share-menu button { padding: 8px 12px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; text-decoration: none; cursor: pointer; }
+.share-menu a:hover, .share-menu button:hover { background: var(--soft); }
+/*/share-css*/
+.subscribe { max-width: calc(1260px - 40px); width: calc(100% - 40px); margin: 14px auto 18px; padding: 12px 16px; display: flex; align-items: center; gap: 16px; border: 1.5px solid var(--soft); border-radius: 14px; font-size: 14px; line-height: 1.4; }
+.subscribe-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; color: var(--muted); }
+.subscribe-text b { color: var(--strong); font-size: 15px; }
+.subscribe .btn { flex: none; padding: 8px 18px; border-radius: 20px; background: var(--strong); color: var(--bg); font-weight: 700; text-decoration: none; white-space: nowrap; }
+.subscribe .btn:hover { opacity: .85; }
+@media (max-width: 640px) { .subscribe { width: calc(100% - 32px); } }
 .theme-meta { margin: 6px 0 10px; color: var(--muted); font-size: 13px; }
 .cov { margin: 4px 0 14px; color: var(--muted); font-size: 12px; line-height: 1.9; }
 .cov .what { font-weight: 700; display: block; }
@@ -581,6 +589,7 @@ const UI = {
   shareSite: "Podeli sajt",
   dailyPitch: "Pet glavnih tema dana svako veče — na Telegramu (na ruskom).",
   subscribe: "Pretplatite se na Vestomat Daily",
+  subscribeShort: "Pretplati se",
   contact: "Pitanja, ideje, greške, a ako ste medij i ne želite da budete ovde, pišite na",
   credits1: "Po uzoru na",
   credits2: "zajednice",
@@ -641,6 +650,7 @@ const UI_RU = {
   shareSite: "Поделиться сайтом",
   dailyPitch: "Пять главных тем дня каждый вечер — в Telegram.",
   subscribe: "Подписаться на Vestomat Daily",
+  subscribeShort: "Подписаться",
   contact: "Вопросы, идеи, ошибки, а если вы издание и не хотите здесь быть — пишите на",
   credits1: "По мотивам",
   credits2: "сообщества",
@@ -1461,8 +1471,9 @@ function renderThemes() {
   const newsWord = n => ru() ? plural(n, "новость", "новости", "новостей") : tx(plural(n, "vest", "vesti", "vesti"));
   const stories = THEMES.stories.filter(s => !state.q || norm([s.title.sr, s.title.ru, ...s.items.flatMap(i => [i.sr, i.ru])].join(" ")).includes(state.q));
   if (!stories.length) return [h("p", { class: "empty" }, t(state.q ? "nothing" : "noThemes"))];
-  const pitch = h("p", { class: "subscribe" }, `${t("dailyPitch")} `,
-    h("a", { class: "btn", href: DAILY_URL, target: "_blank", rel: "noopener", onclick: () => track("subscribe") }, t("subscribe")));
+  const pitch = h("div", { class: "subscribe" },
+    h("div", { class: "subscribe-text" }, h("b", {}, "Vestomat Daily"), h("span", {}, t("dailyPitch"))),
+    h("a", { class: "btn", href: DAILY_URL, target: "_blank", rel: "noopener", onclick: () => track("subscribe") }, t("subscribeShort")));
   const wrap = h("div", { class: "themes" });
   stories.forEach((s, k) => {
     const title = ru() ? s.title.ru : tx(s.title.sr);
@@ -1484,7 +1495,7 @@ function renderThemes() {
           h("a", { href: link, target: "_blank", onclick: () => track("theme") }, title)),
         h("div", { class: "theme-indent" },
           h("p", { class: "theme-meta" }, `${s.news} ${newsWord(s.news)} · ${outletCount(s.outlets)} · ${t("since")} ${dayMonth(s.created)}`,
-            h("button", { class: "share", type: "button", onclick: () => shareLink(location.origin + link, title, "share-theme") }, t("share"))),
+            h("button", { class: "share", type: "button", onclick: e => shareLink(location.origin + link, title, "share-theme", ru() ? "ru" : "sr", e.currentTarget) }, t("share"))),
           h("p", { class: "cov" }, h("span", { class: "what" }, t("wrote")), h("span", { class: "sides" }, ...pairs),
             s.others.length ? h("span", { class: "rest" }, `${t("otherMedia")} ${s.others.map(name).join(" · ")}`) : null))),
       h("div", { class: "theme-rhs theme-indent" }, list,
@@ -1749,12 +1760,48 @@ setInterval(() => {
 // ---------- статистика ----------
 // GoatCounter: без cookies, считает просмотры страницы сам. Здесь — события: что кликают и как читают.
 // Скрипт грузится асинхронно и может быть заблокирован — тогда события просто теряются
-// «Поделиться»: системное меню на телефоне, на компьютере — окно Telegram; мессенджер подтянет превью из og:image страницы
-function shareLink(url, title, kind) {
-  track(kind);
-  if (navigator.share) navigator.share({ title, url }).catch(() => {});
-  else open(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(title)}`, "_blank", "noopener");
+/*share*/
+// «Поделиться»: системное меню, если браузер его знает (телефоны, Safari, Chrome на Windows), а иначе — своё небольшое
+// меню с мессенджерами. Не одна Telegram: у многих её нет, у сербов чаще Viber и WhatsApp
+const SHARE_TEXT = {
+  ru: { copy: "Копировать ссылку", copied: "Ссылка скопирована", mail: "Почта" },
+  sr: { copy: "Kopiraj link", copied: "Link je kopiran", mail: "E-pošta" },
+};
+function shareLink(url, title, kind, lang, anchor) {
+  window.goatcounter?.count?.({ path: kind, title, event: true });
+  if (navigator.share) return void navigator.share({ title, url }).catch(() => {});
+  document.querySelector(".share-menu")?.remove();
+  const L = SHARE_TEXT[lang] || SHARE_TEXT.sr, u = encodeURIComponent(url), t = encodeURIComponent(title), both = encodeURIComponent(`${title} ${url}`);
+  const menu = document.createElement("div");
+  menu.className = "share-menu";
+  for (const [name, href] of [["Viber", `viber://forward?text=${both}`], ["WhatsApp", `https://wa.me/?text=${both}`],
+    ["Telegram", `https://t.me/share/url?url=${u}&text=${t}`], ["Facebook", `https://www.facebook.com/sharer/sharer.php?u=${u}`],
+    ["X", `https://twitter.com/intent/tweet?url=${u}&text=${t}`], [L.mail, `mailto:?subject=${t}&body=${both}`]]) {
+    const a = document.createElement("a");
+    a.textContent = name;
+    a.href = href;
+    if (href.startsWith("http")) { a.target = "_blank"; a.rel = "noopener"; }
+    a.addEventListener("click", () => setTimeout(close, 0));
+    menu.append(a);
+  }
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.textContent = L.copy;
+  copy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(url); copy.textContent = L.copied; } catch { prompt("", url); }
+    setTimeout(close, 900);
+  });
+  menu.append(copy);
+  document.body.append(menu);
+  const r = anchor.getBoundingClientRect();
+  menu.style.top = `${r.bottom + scrollY + 6}px`;
+  menu.style.left = `${Math.max(8, Math.min(r.left + scrollX, innerWidth - menu.offsetWidth - 8))}px`;
+  function close() { menu.remove(); document.removeEventListener("click", away, true); document.removeEventListener("keydown", esc); }
+  const away = e => { if (!menu.contains(e.target) && e.target !== anchor) close(); };
+  const esc = e => { if (e.key === "Escape") close(); };
+  setTimeout(() => { document.addEventListener("click", away, true); document.addEventListener("keydown", esc); });
 }
+/*/share*/
 const DAILY_URL = "https://t.me/vestomat_daily";
 function track(path, title) {
   window.goatcounter?.count?.({ path, title, event: true });
@@ -1769,7 +1816,7 @@ addEventListener("load", () => track(`visit/${ru() ? "ru" : state.script}`));
 // «Домой» — у него на iOS свой localStorage). Пять быстрых нажатий на «Анонимная статистика…» в подвале
 {
   let taps = 0, tapTimer;
-  document.getElementById("share-site").addEventListener("click", () => shareLink(location.origin + (ru() ? "/ru/" : "/"), document.title, "share-site"));
+  document.getElementById("share-site").addEventListener("click", e => shareLink(location.origin + (ru() ? "/ru/" : "/"), document.title, "share-site", ru() ? "ru" : "sr", e.currentTarget));
   document.querySelector('footer [data-t="stats"]').addEventListener("click", () => {
     clearTimeout(tapTimer); tapTimer = setTimeout(() => taps = 0, 1500);
     if (++taps < 5) return;
