@@ -760,6 +760,33 @@ def page_stories(state: dict, now: str) -> tuple[list[str], dict[str, float], in
     return shown[:stories.SHOW_TOP], heats, len(shown)
 
 
+SHIFT_HOURS = 6  # «место за 6 ч» в списке тем на главной
+
+
+def rank_shifts(state: dict, shown: list[str], now: str) -> dict[str, int | None]:
+    """На сколько мест тема поднялась (+) или опустилась (−) за SHIFT_HOURS; None — тема тогда ещё не писалась.
+    Историю не храним: горячесть пересчитывается на тот момент по новостям, вышедшим до него (как stories.heat), и
+    сравниваются места среди видимых сюжетов. Состав сюжета берётся нынешний — после склеек цифра приблизительная."""
+    then = datetime.fromisoformat(now) - timedelta(hours=SHIFT_HOURS)
+    heats = {}
+    for sid, story in state["stories"].items():
+        if not stories.visible(state, sid):
+            continue
+        latest = {}
+        for u in story["urls"]:
+            it = state["items"][u]
+            t = datetime.fromisoformat(it.get("published", it["seen"]))
+            if t <= then:
+                latest[it["source"]] = max(latest.get(it["source"], t), t)
+        if not latest or max(latest.values()) < then - PAGE_WINDOW:
+            continue
+        weight = stories.FOREIGN_HEAT if state.get("serbia", {}).get(sid) == "foreign" else 1
+        weight *= stories.ROUTINE_HEAT if state.get("routine", {}).get(sid) else 1
+        heats[sid] = weight * sum(0.5 ** ((then - t) / stories.HEAT_HALF_LIFE) for t in latest.values())
+    before = {sid: i for i, sid in enumerate(sorted(heats, key=lambda sid: heats[sid], reverse=True))}
+    return {sid: (before[sid] - k if sid in before else None) for k, sid in enumerate(shown)}
+
+
 def headline_url(state: dict, vectors: dict, urls: list[str]) -> str:
     """Новость, по которой назван сюжет: самая типичная из свежих с what (typical), без них — первая."""
     return typical(state, vectors, urls, lambda u: bool(state["items"][u].get("what"))) or urls[0]
@@ -1858,6 +1885,7 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
     core.sort(key=SR_SPECTRUM.index)
     camp_order = core + [s["id"] for s in config["sections"] if s["id"] not in core]
     shown, _, _ = page_stories(state, now)
+    shifts = rank_shifts(state, shown, now)
     sr_heads = state.get("sr_heads", {})
 
     def local(iso: str, fmt: str) -> str:
@@ -1986,7 +2014,7 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
                 f'<div class="rhs indent"><ul class="items">{"".join(row(u) for u in preview)}</ul>{more}</div></article>')
             if lang == "sr":  # для главной: обоих языков сразу, новости — свежие SR_FIRST
                 stories_data.append({
-                    "id": sid, "news": len(urls), "outlets": outlets, "created": story["created"],
+                    "id": sid, "news": len(urls), "outlets": outlets, "created": story["created"], "shift": shifts[sid],
                     "title": {"sr": title, "ru": ru_head}, "wrote": [c for c in core if per_camp.get(c)],
                     "others": [c for c, _ in camps if c not in core],
                     "items": [{"url": u, "source": state["items"][u]["source"], "section": state["items"][u]["section"],

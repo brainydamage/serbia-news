@@ -31,6 +31,8 @@
   --soft: #ececec;
   --read: #afafaf;
   --hover: #9b9b9b;
+  --up: #2f8a57;
+  --down: #c0504a;
   --tip-bg: #282c35;
   --tip-text: #dddddd;
   --c-independent: #1d4ed8;
@@ -56,6 +58,8 @@
     --soft: #383d49;
     --read: #737373;
     --hover: #9b9b9b;
+    --up: #5bbf86;
+    --down: #e07d78;
     --tip-bg: #3a404d;
     --tip-text: #eeeeee;
   }
@@ -353,12 +357,32 @@ dialog.report::backdrop { background: rgb(0 0 0 / .35); }
 .share-menu a, .share-menu button { padding: 8px 12px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; text-decoration: none; cursor: pointer; }
 .share-menu a:hover, .share-menu button:hover { background: var(--soft); }
 /*/share-css*/
-.subscribe { max-width: calc(1260px - 40px); width: calc(100% - 40px); margin: 14px auto 18px; padding: 12px 16px; display: flex; align-items: center; gap: 16px; border: 1.5px solid var(--soft); border-radius: 14px; font-size: 14px; line-height: 1.4; }
-.subscribe-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; color: var(--muted); }
-.subscribe-text b { color: var(--strong); font-size: 15px; }
-.subscribe .btn { flex: none; padding: 8px 18px; border-radius: 20px; background: var(--strong); color: var(--bg); font-weight: 700; text-decoration: none; white-space: nowrap; }
-.subscribe .btn:hover { opacity: .85; }
-@media (max-width: 640px) { .subscribe { width: calc(100% - 32px); } }
+.ov { max-width: 1220px; margin: 14px 20px 34px calc(max(0px, (100% - 1260px) / 2) + 20px); padding-bottom: 20px; border-bottom: 3px solid var(--soft); }
+.ov-h { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 14px; margin: 0 0 4px; font-size: 13px; color: var(--muted); }
+.ov-h b { color: var(--strong); font-size: 15px; }
+.ov-list { list-style: none; margin: 0; padding: 0; column-width: 520px; column-gap: 40px; }
+.ov-list li { break-inside: avoid; }
+.ov-r { display: grid; grid-template-columns: 24px minmax(0, 1fr) 42px 28px; gap: 8px; align-items: center; padding: 7px 0; border-top: 1px solid var(--soft); color: var(--text); text-decoration: none; font-size: 14px; }
+.ov-r:hover .ov-t { text-decoration: underline; }
+.ov-n { color: var(--muted); text-align: right; font-size: 13px; }
+.ov-t { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
+.ov-d { text-align: right; font-size: 12px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.ov-d.up { color: var(--up); } .ov-d.down { color: var(--down); } .ov-d.new { font-size: 11px; letter-spacing: .04em; color: var(--strong); }
+.ov-o { text-align: right; font-size: 12px; color: var(--muted); }
+.ov-more { display: none; margin: 6px 0 0; padding: 6px 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+/* кнопка «наверх»: одна на всех экранах и во всех видах */
+.to-top { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 6; width: 44px; height: 44px; border: 0; border-radius: 50%; cursor: pointer; background: var(--tip-bg); color: var(--tip-text); font-size: 20px; font-weight: 700; box-shadow: 0 4px 16px rgb(0 0 0 / .25); }
+@media (max-width: 899px) { .ov { margin: 14px 16px 28px; padding-bottom: 14px; } }
+@media (max-width: 1139px) {  /* одна колонка: первые 10 тем, остальные по кнопке */
+  .ov:not(.open) .ov-list li:nth-child(n+11) { display: none; }
+  .ov-more { display: block; }
+}
+.subscribe { margin: 8px 0 28px; padding: 16px 22px; display: flex; align-items: center; justify-content: center; gap: 28px; border-radius: 14px; background: #0c4076; color: #fff; font-size: 14px; line-height: 1.4; }
+.subscribe-text { display: flex; flex-direction: column; gap: 2px; color: rgb(255 255 255 / .8); }
+.subscribe-text b { color: #fff; font-size: 16px; }
+.subscribe .btn { flex: none; padding: 9px 20px; border-radius: 20px; background: #c6363c; color: #fff; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.subscribe .btn:hover { background: #d94148; }
+@media (max-width: 640px) { .subscribe { margin: 6px 0 22px; padding: 14px 16px; justify-content: space-between; gap: 16px; } .subscribe-text { flex: 1; min-width: 0; } }
 .theme-meta { margin: 6px 0 10px; color: var(--muted); font-size: 13px; }
 .cov { margin: 4px 0 14px; color: var(--muted); font-size: 12px; line-height: 1.9; }
 .cov .what { font-weight: 700; display: block; }
@@ -440,12 +464,6 @@ footer a { color: var(--text); }
   /* подводка и кнопки — в колонке заголовка (время 40 + зазор 10) */
   .details { margin: 0 0 0 50px; }
   .more { padding: 6px 0; }
-  .to-top {
-    position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 6;
-    width: 44px; height: 44px; border: 0; border-radius: 50%; cursor: pointer;
-    background: var(--tip-bg); color: var(--tip-text); font-size: 20px; font-weight: 700;
-    box-shadow: 0 4px 16px rgb(0 0 0 / .25);
-  }
 }
 </style>
 </head>
@@ -586,6 +604,13 @@ const UI = {
   toTop: "Na vrh",
   footer: "Podela medija po taborima je okvirna.",
   share: "Podeli",
+  overview: "Teme sada",
+  shift: "strelice: mesto za 6 č; desno: broj medija",
+  shiftTitle: "Mesto za 6 č",
+  freshTitle: "Tema se pojavila pre manje od 6 č",
+  all: "Sve teme",
+  fewer: "Skupi ↑",
+  fresh: "NOVO",
   shareSite: "Podeli sajt",
   dailyPitch: "Pet glavnih tema dana svako veče — na Telegramu (na ruskom).",
   subscribe: "Pretplatite se na Vestomat Daily",
@@ -647,6 +672,13 @@ const UI_RU = {
   toTop: "Наверх",
   footer: "Деление изданий по лагерям условное.",
   share: "Поделиться",
+  overview: "Темы сейчас",
+  shift: "стрелки: место за 6 ч; справа: число изданий",
+  shiftTitle: "Место за 6 ч",
+  freshTitle: "Тема появилась меньше 6 ч назад",
+  all: "Все темы",
+  fewer: "Свернуть ↑",
+  fresh: "NEW",
   shareSite: "Поделиться сайтом",
   dailyPitch: "Пять главных тем дня каждый вечер — в Telegram.",
   subscribe: "Подписаться на Vestomat Daily",
@@ -1474,6 +1506,20 @@ function renderThemes() {
   const pitch = h("div", { class: "subscribe" },
     h("div", { class: "subscribe-text" }, h("b", {}, "Vestomat Daily"), h("span", {}, t("dailyPitch"))),
     h("a", { class: "btn", href: DAILY_URL, target: "_blank", rel: "noopener", onclick: () => track("subscribe") }, t("subscribeShort")));
+  const arrow = d => d === null ? h("span", { class: "ov-d new", title: t("freshTitle") }, t("fresh")) : d === 0 ? h("span", { class: "ov-d", title: `${t("shiftTitle")}: 0` }, "—")
+    : h("span", { class: `ov-d ${d > 0 ? "up" : "down"}`, title: `${t("shiftTitle")}: ${d > 0 ? "+" : "−"}${Math.abs(d)}` }, `${d > 0 ? "▲" : "▼"}${Math.min(Math.abs(d), 99)}`);
+  const ov = h("section", { class: "ov" },
+    h("div", { class: "ov-h" }, h("b", {}, t("overview")), h("span", {}, t("shift"))),
+    h("ol", { class: "ov-list" }, ...stories.map((s, k) => h("li", {},
+      h("a", { class: "ov-r", href: `#theme-${s.id}`, onclick: e => {
+        e.preventDefault(); track("overview");
+        scrollBelowHeader(document.getElementById(`theme-${s.id}`));
+      } }, h("span", { class: "ov-n" }, String(k + 1)), h("span", { class: "ov-t", title: ru() ? s.title.ru : tx(s.title.sr) }, ru() ? s.title.ru : tx(s.title.sr)),
+        arrow(s.shift ?? null), h("span", { class: "ov-o" }, String(s.outlets)))))),
+    stories.length > 10 ? h("button", { class: "ov-more", type: "button", onclick: e => {
+      const open = ov.classList.toggle("open");
+      e.currentTarget.textContent = open ? t("fewer") : `${t("all")} ↓`;
+    } }, `${t("all")} ↓`) : null);
   const wrap = h("div", { class: "themes" });
   stories.forEach((s, k) => {
     const title = ru() ? s.title.ru : tx(s.title.sr);
@@ -1489,7 +1535,7 @@ function renderThemes() {
       return renderItem({ url: x.url, title: x.sr, date: x.date, ru: { title: x.ru } }, src, { showSource: true });
     }));
     const link = `${base}${s.id}/`;
-    wrap.append(h("article", { class: "theme" },
+    wrap.append(h("article", { class: "theme", id: `theme-${s.id}` },
       h("div", { class: "theme-lhs" },
         h("h2", {}, h("span", { class: "rank" }, String(k + 1)),
           h("a", { href: link, target: "_blank", onclick: () => track("theme") }, title)),
@@ -1501,8 +1547,9 @@ function renderThemes() {
       h("div", { class: "theme-rhs theme-indent" }, list,
         h("a", { class: "all", href: link, target: "_blank" },
           s.news > s.items.length ? `${t("allNews")} ${s.news} ${newsWord(s.news)} →` : `${t("themePage")} →`))));
+    if (k === 4 && stories.length > 5) wrap.append(pitch);  // канал присылает пять главных тем дня — после пятой
   });
-  return [pitch, wrap];
+  return [ov, wrap];
 }
 function dayMonth(iso) {
   const d = new Date(iso);
@@ -1551,6 +1598,10 @@ function spy() {
   }
 }
 
+// прокрутка к блоку так, чтобы он оказался под липкой шапкой, а не за ней (высота шапки зависит от ширины экрана)
+function scrollBelowHeader(el) {
+  if (el) scrollTo({ top: el.getBoundingClientRect().top + scrollY - stickyHeight - 10, behavior: "smooth" });
+}
 function measureSticky() {
   const header = document.querySelector("header"), chips = document.getElementById("chips");
   // высота дробная (68.6px), а offsetHeight округляет вверх — между шапкой и разделами оставалась щель,
@@ -1568,9 +1619,7 @@ const toTop = document.getElementById("to-top");
 toTop.addEventListener("click", () => scrollTo({ top: 0, behavior: "smooth" }));
 function onScroll() {
   spy();
-  // кнопка нужна, только когда ряд разделов уехал вверх и не липнет (на компьютере он всегда на экране)
-  const chips = document.getElementById("chips");
-  toTop.hidden = getComputedStyle(chips).position === "sticky" || chips.getBoundingClientRect().bottom > 0;
+  toTop.hidden = scrollY < 500;  // одна кнопка на всех экранах: появляется после небольшой прокрутки
 }
 addEventListener("scroll", () => { cancelAnimationFrame(spyFrame); spyFrame = requestAnimationFrame(onScroll); }, { passive: true });
 addEventListener("resize", () => { measureSticky(); spy(); });
