@@ -346,6 +346,11 @@ dialog.report::backdrop { background: rgb(0 0 0 / .35); }
 .theme h2 a:hover { color: var(--hover); }
 .theme .rank { flex: none; min-width: 22px; color: var(--faint); font-weight: 900; }
 .theme-indent { margin-left: 34px; }
+.share, .subscribe a.btn { border: 1.5px solid var(--soft); background: var(--bg); color: var(--text); border-radius: 20px; padding: 2px 12px; margin-left: 6px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none; white-space: nowrap; }
+.share:hover, .subscribe a.btn:hover { border-color: var(--muted); }
+.subscribe { max-width: 1260px; margin: 14px auto 12px; padding: 0 20px; color: var(--muted); font-size: 14px; }
+.subscribe a.btn { margin-left: 2px; color: var(--strong); }
+@media (max-width: 640px) { .subscribe { padding: 0 16px; } }
 .theme-meta { margin: 6px 0 10px; color: var(--muted); font-size: 13px; }
 .cov { margin: 4px 0 14px; color: var(--muted); font-size: 12px; line-height: 1.9; }
 .cov .what { font-weight: 700; display: block; }
@@ -484,6 +489,7 @@ footer a { color: var(--text); }
     <span data-t="credits2"></span> <a href="https://vas3k.club" target="_blank" rel="noopener">Vas3k.Club</a><span data-t="credits3"></span></p>
   <p><span data-t="footer"></span> <span data-t="stats"></span> <a href="https://www.goatcounter.com" target="_blank" rel="noopener">GoatCounter</a>.
     <span data-t="maps"></span> <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>.</p>
+  <p><button class="share" id="share-site" type="button" data-t="shareSite"></button> <a class="share" href="https://t.me/vestomat_daily" target="_blank" rel="noopener" data-t="subscribe"></a></p>
   <p><span data-t="contact"></span> <a href="mailto:kontakt@vestomat.rs">kontakt@vestomat.rs</a></p>
 </footer>
 
@@ -571,6 +577,10 @@ const UI = {
   clear: "Obriši pretragu",
   toTop: "Na vrh",
   footer: "Podela medija po taborima je okvirna.",
+  share: "Podeli",
+  shareSite: "Podeli sajt",
+  dailyPitch: "Pet glavnih tema dana svako veče — na Telegramu (na ruskom).",
+  subscribe: "Pretplatite se na Vestomat Daily",
   contact: "Pitanja, ideje, greške, a ako ste medij i ne želite da budete ovde, pišite na",
   credits1: "Po uzoru na",
   credits2: "zajednice",
@@ -627,6 +637,10 @@ const UI_RU = {
   clear: "Очистить поиск",
   toTop: "Наверх",
   footer: "Деление изданий по лагерям условное.",
+  share: "Поделиться",
+  shareSite: "Поделиться сайтом",
+  dailyPitch: "Пять главных тем дня каждый вечер — в Telegram.",
+  subscribe: "Подписаться на Vestomat Daily",
   contact: "Вопросы, идеи, ошибки, а если вы издание и не хотите здесь быть — пишите на",
   credits1: "По мотивам",
   credits2: "сообщества",
@@ -1447,6 +1461,8 @@ function renderThemes() {
   const newsWord = n => ru() ? plural(n, "новость", "новости", "новостей") : tx(plural(n, "vest", "vesti", "vesti"));
   const stories = THEMES.stories.filter(s => !state.q || norm([s.title.sr, s.title.ru, ...s.items.flatMap(i => [i.sr, i.ru])].join(" ")).includes(state.q));
   if (!stories.length) return [h("p", { class: "empty" }, t(state.q ? "nothing" : "noThemes"))];
+  const pitch = h("p", { class: "subscribe" }, `${t("dailyPitch")} `,
+    h("a", { class: "btn", href: DAILY_URL, target: "_blank", rel: "noopener", onclick: () => track("subscribe") }, t("subscribe")));
   const wrap = h("div", { class: "themes" });
   stories.forEach((s, k) => {
     const title = ru() ? s.title.ru : tx(s.title.sr);
@@ -1467,14 +1483,15 @@ function renderThemes() {
         h("h2", {}, h("span", { class: "rank" }, String(k + 1)),
           h("a", { href: link, target: "_blank", onclick: () => track("theme") }, title)),
         h("div", { class: "theme-indent" },
-          h("p", { class: "theme-meta" }, `${s.news} ${newsWord(s.news)} · ${outletCount(s.outlets)} · ${t("since")} ${dayMonth(s.created)}`),
+          h("p", { class: "theme-meta" }, `${s.news} ${newsWord(s.news)} · ${outletCount(s.outlets)} · ${t("since")} ${dayMonth(s.created)}`,
+            h("button", { class: "share", type: "button", onclick: () => shareLink(location.origin + link, title, "share-theme") }, t("share"))),
           h("p", { class: "cov" }, h("span", { class: "what" }, t("wrote")), h("span", { class: "sides" }, ...pairs),
             s.others.length ? h("span", { class: "rest" }, `${t("otherMedia")} ${s.others.map(name).join(" · ")}`) : null))),
       h("div", { class: "theme-rhs theme-indent" }, list,
         h("a", { class: "all", href: link, target: "_blank" },
           s.news > s.items.length ? `${t("allNews")} ${s.news} ${newsWord(s.news)} →` : `${t("themePage")} →`))));
   });
-  return [wrap];
+  return [pitch, wrap];
 }
 function dayMonth(iso) {
   const d = new Date(iso);
@@ -1732,6 +1749,13 @@ setInterval(() => {
 // ---------- статистика ----------
 // GoatCounter: без cookies, считает просмотры страницы сам. Здесь — события: что кликают и как читают.
 // Скрипт грузится асинхронно и может быть заблокирован — тогда события просто теряются
+// «Поделиться»: системное меню на телефоне, на компьютере — окно Telegram; мессенджер подтянет превью из og:image страницы
+function shareLink(url, title, kind) {
+  track(kind);
+  if (navigator.share) navigator.share({ title, url }).catch(() => {});
+  else open(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(title)}`, "_blank", "noopener");
+}
+const DAILY_URL = "https://t.me/vestomat_daily";
 function track(path, title) {
   window.goatcounter?.count?.({ path, title, event: true });
 }
@@ -1745,6 +1769,7 @@ addEventListener("load", () => track(`visit/${ru() ? "ru" : state.script}`));
 // «Домой» — у него на iOS свой localStorage). Пять быстрых нажатий на «Анонимная статистика…» в подвале
 {
   let taps = 0, tapTimer;
+  document.getElementById("share-site").addEventListener("click", () => shareLink(location.origin + (ru() ? "/ru/" : "/"), document.title, "share-site"));
   document.querySelector('footer [data-t="stats"]').addEventListener("click", () => {
     clearTimeout(tapTimer); tapTimer = setTimeout(() => taps = 0, 1500);
     if (++taps < 5) return;
