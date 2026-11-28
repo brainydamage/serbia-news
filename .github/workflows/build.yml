@@ -21,6 +21,7 @@ on:
     branches: [main]
 
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -181,3 +182,34 @@ jobs:
           curl -sS -o /dev/null -w "IndexNow: HTTP %{http_code}\n" -X POST https://api.indexnow.org/indexnow \
             -H "Content-Type: application/json; charset=utf-8" \
             -d '{"host":"vestomat.rs","key":"d3b6a840f51628e8e129112b16884cfe","keyLocation":"https://vestomat.rs/d3b6a840f51628e8e129112b16884cfe.txt","urlList":["https://vestomat.rs/","https://vestomat.rs/ru/"]}' || true
+
+      # три сборки подряд упали — одно сообщение в Telegram (worker /build), первая удачная после — «снова проходят».
+      # Отменённые (их отменяет очередь, concurrency) в счёт не идут. Сам запуск уже закончен как failure/success: шаг идёт последним
+      - name: Alert on repeated failures
+        if: always() && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          STATUS: ${{ job.status }}
+          REPORTS_URL: ${{ vars.REPORTS_URL }}
+          REPORTS_TOKEN: ${{ secrets.REPORTS_TOKEN }}
+        run: |
+          [ -n "$REPORTS_URL" ] && [ -n "$REPORTS_TOKEN" ] || exit 0
+          # сколько удачных/упавших подряд было до этого запуска (новые сначала, без отменённых и без нас)
+          before=$(gh run list --workflow build.yml --status completed --limit 15 --json databaseId,conclusion \
+            --jq "[.[] | select(.conclusion != \"cancelled\" and .databaseId != $RUN_ID) | .conclusion] | (index(\"success\") // length)")
+          if [ "$STATUS" = "failure" ]; then
+            streak=$((before + 1))
+            # ровно третья подряд — иначе писали бы на каждую следующую
+            [ "$streak" -eq 3 ] || exit 0
+            step=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID/jobs" --jq '[.jobs[].steps[] | select(.conclusion == "failure") | .name] | first // ""')
+            state=down
+          elif [ "$STATUS" = "success" ] && [ "$before" -ge 3 ]; then
+            state=up; streak=0; step=""
+          else
+            exit 0
+          fi
+          body=$(jq -n --arg state "$state" --argjson streak "$streak" --arg step "$step" \
+            --arg url "${{ github.server_url }}/${{ github.repository }}/actions/runs/$RUN_ID" '{state:$state,streak:$streak,step:$step,url:$url}')
+          curl -sS -m 20 -X POST "${REPORTS_URL%/*}/build" -H "Authorization: Bearer $REPORTS_TOKEN" \
+            -H "Content-Type: application/json" -d "$body" || true

@@ -11,6 +11,9 @@
 //   resting: [feed], newest: {feed: дата}} — от сборки, каждую сборку: сторож лент. О ленте, которая не открывается
 //   или молчит дольше суток, пишем в Telegram один раз, а когда тревога снята — отвечаем на то сообщение: «снова пишет»,
 //   если вышла новость, или «отбой», если у издания выходной (resting). Кого уже прислали, лежит в ключе KV "feeds".
+// POST /build {state: down|up, streak, url, step} — от workflow (build.yml): три сборки подряд упали («🚨 Сборки не проходят») —
+//   пишем один раз; первая удачная после — отвечаем на то сообщение «✅ Сборки снова проходят». Id сообщения — KV "build".
+//   Бот: «/silent» — кто сейчас в списке молчащих и не открывающихся (то, что лежит в KV "feeds").
 // POST /daily {day, rich, text, again, draft} — от сборки (daily.py): сводка за сутки в канал DAILY_CHAT_ID (@vestomat_daily; бот —
 //   админ канала с правом публикации). rich — rich message (sendRichMessage), text — простой HTML на случай, если rich не
 //   прошёл. Пока DAILY_CHAT_ID не задан — черновиком в чат жалоб. Одну сводку на день и чат отправляем один раз:
@@ -103,6 +106,7 @@ const GLOSSARY_HELP = [
   "/split s191 s298 — части s191 и s298 в отдельный сюжет",
   "/unmerge s102 — отменить склейку: s102 снова отдельный сюжет",
   "/merge s12970 s13840 — склеить: тема s12970 целиком в s13840 (отменить — /unmerge s12970)",
+  "", "/silent — какие ленты сейчас числятся молчащими или не открываются",
 ].join("\n");
 
 export default {
@@ -134,7 +138,7 @@ export default {
       for (const [day, spent] of Object.entries(essences?.days || {})) (out.days[day] ||= { builds: 0 }).essence = spent;
       return json(out);
     }
-    if (["/reports", "/stats", "/untranslated", "/feeds", "/stories", "/texts", "/daily", "/live"].includes(pathname) && !authorized(request, env.REPORTS_TOKEN)) return json({ error: "unauthorized" }, 401);
+    if (["/reports", "/stats", "/untranslated", "/feeds", "/build", "/stories", "/texts", "/daily", "/live"].includes(pathname) && !authorized(request, env.REPORTS_TOKEN)) return json({ error: "unauthorized" }, 401);
     if (pathname === "/reports" && request.method === "GET") return list(env);
     if (pathname === "/reports" && request.method === "POST") return resolve(request, env);
     if (pathname === "/stats" && request.method === "POST") {
@@ -144,6 +148,7 @@ export default {
     }
     if (pathname === "/untranslated" && request.method === "POST") return untranslated(request, env);
     if (pathname === "/feeds" && request.method === "POST") return watchFeeds(request, env);
+    if (pathname === "/build" && request.method === "POST") return buildAlert(request, env);
     if (pathname === "/stories" && request.method === "POST") return storyResults(request, env);
     if (pathname === "/texts" && request.method === "POST") return saveTexts(request, env);
     if (pathname === "/daily" && request.method === "POST") return daily(request, env);
@@ -670,6 +675,39 @@ async function watchFeeds(request, env) {
   return json({ ok: true, new: fresh.length, watching: Object.keys(known).length });
 }
 
+// «/feeds»: кого сторож уже отметил как молчащего или не открывающегося и ещё не снял
+async function feedsList(env) {
+  const known = (await env.REPORTS.get("feeds", "json")) || {};
+  const entries = Object.values(known);
+  if (!entries.length) return `${FEEDS_TITLE}\n\nСейчас все ленты пишут.`;
+  entries.sort((a, b) => (Date.parse(a.since) || 0) - (Date.parse(b.since) || 0));
+  const lines = entries.map(e => `${e.kind === "broken" ? "🔴 не открывается" : "🔇 молчит"}: ${e.name} ${since(e.since)}`);
+  return [`${FEEDS_TITLE}: ${entries.length}`, ...lines].join("\n").slice(0, 4000);
+}
+
+// workflow build.yml: три сборки подряд упали (state: down) / первая удачная после этого (state: up)
+async function buildAlert(request, env) {
+  const { state, streak, url, step } = await request.json();
+  const known = (await env.REPORTS.get("build", "json")) || {};
+  if (state === "down") {
+    if (known.message) return json({ ok: true, repeated: true });  // уже писали, пока не починилось
+    const text = [`🚨 Сборки не проходят: ${Number(streak) || 3} подряд`, step ? `Упал шаг: ${String(step).slice(0, 200)}` : "", String(url || "").slice(0, 300)]
+      .filter(Boolean).join("\n");
+    const message = await notify(env, text);
+    if (message || !env.TELEGRAM_TOKEN) await env.REPORTS.put("build", JSON.stringify({ message: message || -1, t: new Date().toISOString() }));
+    return json({ ok: true, sent: Boolean(message) });
+  }
+  if (state === "up" && known.message) {
+    const sent = await telegram(env, "sendMessage", {
+      text: "✅ Сборки снова проходят",
+      ...(known.message > 0 ? { reply_parameters: { message_id: known.message, allow_sending_without_reply: true } } : {}),
+    });
+    if (sent || !env.TELEGRAM_TOKEN) await env.REPORTS.delete("build");
+    return json({ ok: true, sent: Boolean(sent) });
+  }
+  return json({ ok: true });
+}
+
 // «с 5 ноября, 16:45 (30 ч)» — время по Белграду
 function since(iso) {
   const ms = Date.parse(iso);
@@ -716,6 +754,11 @@ async function telegramUpdate(request, env) {
   if (!message?.text || String(message.chat?.id) !== String(env.TELEGRAM_CHAT_ID)) return json({ ok: true });
   const reply = text => telegram(env, "sendMessage", { text, reply_parameters: { message_id: message.message_id } });
   if (message.reply_to_message && await liveReason(env, message)) return json({ ok: true });
+
+  if (/^\/silent(@\w+)?$/i.test(message.text.trim())) {
+    await reply(await feedsList(env));
+    return json({ ok: true });
+  }
 
   const lines = message.text.split("\n").map(l => l.trim()).filter(Boolean);
   const commands = lines.map(storyCommand);
