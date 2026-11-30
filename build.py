@@ -9,13 +9,16 @@
 Запуск: .venv/bin/python build.py  (или python3 build.py — тогда без перевода)
 """
 
+import base64
 import collections
 import html
 import json
 import math
+import os
 import re
 import shutil
 import sys
+import threading
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
@@ -111,6 +114,14 @@ LOCAL_TZ = ZoneInfo("Europe/Belgrade")
 # не обновлялись, — а остальные берём из прошлой сборки. При сборке раз в 20 минут
 # каждый из пяти сабреддитов обновляется примерно раз в полтора часа.
 FEEDS_PER_BUILD = {"www.reddit.com": 1}
+# С 17.11.2026 RSS Reddit отдаёт 404 («Not Found») на любой сабреддит, old.reddit.com шлёт на вход, .json — 403.
+# Поэтому ленты Reddit берём через официальный API: приложение типа «script» на reddit.com/prefs/apps, его id и секрет —
+# секреты репозитория REDDIT_CLIENT_ID и REDDIT_CLIENT_SECRET. Токен «только для приложения» (client_credentials),
+# без входа в аккаунт; лимит API — 100 запросов в минуту, так что очередь FEEDS_PER_BUILD тогда не нужна.
+# Без секретов остаётся RSS (и ошибка 404 в сторож лент)
+REDDIT_ID = os.environ.get("REDDIT_CLIENT_ID", "").strip()
+REDDIT_SECRET = os.environ.get("REDDIT_CLIENT_SECRET", "").strip()
+REDDIT_AGENT = "web:rs.vestomat:v1.0 (https://vestomat.rs)"  # Reddit просит User-Agent с названием приложения
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/130 Safari/537.36"
@@ -387,6 +398,67 @@ def parse_wp_json(data: bytes) -> list[dict]:
             "summary": tidy_summary("" if summary == title else summary),
             "date": date.isoformat() if date else None,
             "categories": [],
+        })
+    return items
+
+
+_reddit_token = {"value": None}
+_reddit_lock = threading.Lock()
+MD_LINK_RE = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+MD_MARK_RE = re.compile(r"(^|\s)(#{1,6}|>|[-*+]|\d+\.)\s|\*\*|__|~~|`|&#x200B;|\u200b", re.M)
+
+
+def reddit_api(feed: str) -> bool:
+    return bool(REDDIT_ID and REDDIT_SECRET) and urlparse(feed).hostname == "www.reddit.com"
+
+
+def reddit_token() -> str:
+    """Токен приложения на сутки; один на сборку, ленты качаются в несколько потоков — под замком."""
+    with _reddit_lock:
+        if not _reddit_token["value"]:
+            req = urllib.request.Request(
+                "https://www.reddit.com/api/v1/access_token", data=b"grant_type=client_credentials",
+                headers={"User-Agent": REDDIT_AGENT,
+                         "Authorization": "Basic " + base64.b64encode(f"{REDDIT_ID}:{REDDIT_SECRET}".encode()).decode()})
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+                answer = json.loads(resp.read())
+            if not answer.get("access_token"):
+                raise ValueError(f"Reddit не дал токен: {answer}"[:200])
+            _reddit_token["value"] = answer["access_token"]
+        return _reddit_token["value"]
+
+
+def fetch_reddit(feed: str) -> bytes:
+    """Адрес RSS из sources.json («/r/serbia/top/.rss?t=day») → тот же список через API (oauth.reddit.com/r/serbia/top)."""
+    url = urlparse(feed)
+    path = url.path.removesuffix("/.rss").removesuffix(".rss").rstrip("/")
+    query = "&".join(q for q in (url.query, f"limit={ITEMS_PER_SOURCE}", "raw_json=1") if q)
+    req = urllib.request.Request(f"https://oauth.reddit.com{path}?{query}", headers={
+        "User-Agent": REDDIT_AGENT, "Authorization": f"bearer {reddit_token()}"})
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+        return resp.read()
+
+
+def parse_reddit(data: bytes) -> list[dict]:
+    """Ответ API Reddit (Listing) → новости в том же виде, что из RSS: ссылка на обсуждение, текст поста — подводка."""
+    items = []
+    for child in json.loads(data).get("data", {}).get("children", []):
+        post = child.get("data", {})
+        title = clean_text(post.get("title", ""))
+        if not title or not post.get("permalink"):
+            continue
+        # текст поста в markdown: от ссылок оставляем текст, разметку снимаем
+        summary = clean_text(MD_MARK_RE.sub(r"\1", MD_LINK_RE.sub(r"\1", post.get("selftext") or "")))
+        if summary and (summary == title or title.startswith(summary)):
+            summary = ""
+        created = post.get("created_utc")
+        items.append({
+            "title": title,
+            "url": "https://www.reddit.com" + post["permalink"],
+            "summary": tidy_summary(summary),
+            "date": datetime.fromtimestamp(created, timezone.utc).isoformat() if created else None,
+            "categories": [],
+            "author": post.get("author", ""),
         })
     return items
 
@@ -671,6 +743,8 @@ def postponed(jobs: list, previous: dict) -> set[str]:
     """Ленты с ограниченных хостов, которые в эту сборку не качаем (см. FEEDS_PER_BUILD)."""
     skip = set()
     for host, per_build in FEEDS_PER_BUILD.items():
+        if host == "www.reddit.com" and REDDIT_ID and REDDIT_SECRET:
+            continue  # через API лимит другой (см. REDDIT_ID)
         feeds = [src["feed"] for src, _ in jobs if urlparse(src["feed"]).hostname == host]
         # по времени последней попытки, а не удачи: иначе лента, которая падает (с 17.11 RSS Reddit отдаёт 404),
         # навсегда остаётся «самой старой», забирает единственное место в каждой сборке, и остальные не обновляются
@@ -707,13 +781,14 @@ def collect(source: dict, section: dict, previous: dict, skip: set[str]) -> dict
         if source.get("nocache"):
             # Pink, Insajder, Pančevac, Espreso отдают ленту из кэша на час-два старше; с параметром в адресе — свежую
             url += ("&" if "?" in url else "?") + f"_={int(datetime.now().timestamp())}"
-        data = fetch(url)
-        if "trends.google.com" in source["feed"]:
-            items = parse_trends(data)
+        if reddit_api(source["feed"]):
+            items = parse_reddit(fetch_reddit(source["feed"]))
+        elif "trends.google.com" in source["feed"]:
+            items = parse_trends(fetch(url))
         elif "/wp-json/" in source["feed"]:
-            items = parse_wp_json(data)
+            items = parse_wp_json(fetch(url))
         else:
-            items = parse_feed(data)
+            items = parse_feed(fetch(url))
         # «more_feeds» — ещё ленты того же издания: у Telegraf новости и политика (поддомен politika.) идут разными лентами
         for feed in source.get("more_feeds", []):
             try:

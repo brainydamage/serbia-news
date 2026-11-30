@@ -101,6 +101,9 @@ jobs:
           # жалобы на перевод (worker/): адрес — переменная репозитория, пароль — секрет
           REPORTS_URL: ${{ vars.REPORTS_URL }}
           REPORTS_TOKEN: ${{ secrets.REPORTS_TOKEN }}
+          # ленты Reddit через API (RSS Reddit с 17.11.2026 отдаёт 404), см. REDDIT_ID в build.py
+          REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
+          REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
           FASTEMBED_CACHE_PATH: cache/fastembed
           DAILY_DAY: ${{ inputs.daily_day }}
           DAILY_TO: ${{ inputs.daily_to }}
