@@ -265,13 +265,16 @@ def _apply(state: dict, vectors: dict, now: str, c: dict, by_n: dict) -> str:
     """Одна команда; ошибка — ValueError с текстом для ответа в Telegram."""
     stories_ = state["stories"]
     if c["do"] == "move":  # news — номер или список: несколько новостей — вместе в один сюжет
+        # новость — номер или адрес статьи: номеров на сайте не видно, а адрес есть у каждой (так команду можно
+        # написать в stories-commands.json и без бота)
         numbers = c["news"] if isinstance(c["news"], list) else [c["news"]]
-        missing = [n for n in numbers if n not in by_n]
+        known = by_n | {u: u for u, it in state["items"].items() if it.get("story")}
+        missing = [n for n in numbers if n not in known]
         if missing:
             raise ValueError(f"новост{'и' if len(missing) == 1 else 'ей'} {', '.join(f'№{n}' for n in missing)} нет: "
-                             "забыт{'а' if len(missing) == 1 else 'ы'} или ещё не разложен{'а' if len(missing) == 1 else 'ы'}")
-        urls = [by_n[n] for n in numbers]
-        news = ", ".join(f"№{n}" for n in numbers)
+                             f"забыт{'а' if len(missing) == 1 else 'ы'} или ещё не разложен{'а' if len(missing) == 1 else 'ы'}")
+        urls = [known[n] for n in numbers]
+        news = ", ".join(f"№{state['items'][u].get('n', '?')}" for u in urls)
         olds = sorted({state["items"][u]["story"] for u in urls}, key=lambda s: int(s[1:]))
         if c["to"] == "new":
             sid = stories.move(state, urls[0], None, now)
@@ -291,6 +294,14 @@ def _apply(state: dict, vectors: dict, now: str, c: dict, by_n: dict) -> str:
                 parts.append(part)
         if not parts:
             return f"{news} уже в {c['to']}"
+        for old in olds:
+            if old != c["to"] and old in stories_:
+                # склейка не вернёт новости туда, откуда их сняли, а тема, из которой ушли новости, получит название
+                # заново: 30.11 s13074 (кризис «Поштанской штедионицы») назвали по попавшим в неё новостям о взломе
+                # отделения, а после переноса их число только уменьшилось, и до нового названия дело бы не дошло
+                state.setdefault("apart", []).append([sorted(stories._parts(state, c["to"])), sorted(stories._parts(state, old))])
+                state.get("names", {}).pop(old, None)
+                state.get("cards", {}).pop(old, None)
         return f"{news}: {', '.join(olds)} → {c['to']} (часть {', '.join(sorted(set(parts)))})"
     if c["do"] == "fix":  # кнопка отчёта проверки дня
         return stories_audit.apply_fix(state, c["day"], c["which"], now, vectors)
