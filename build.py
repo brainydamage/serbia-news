@@ -1158,14 +1158,18 @@ def main() -> int:
     else:
         stories_live.safe_run(archive, {s["id"]: s["title_ru"] for s in config["sections"]})
 
-    problems, resting = watch_feeds(jobs, results)
+    # раздел, который прячется сам («hide_stale_hours», сейчас Reddit), сторож не трогает: что его ленты не открываются,
+    # уже видно по сайту, а 30.11 бот слал про Reddit по сообщению на сабреддит. Таких лент нет и в "feeds", и worker
+    # молча забывает их тревоги
+    watched = [(job, r) for job, r in zip(jobs, results) if not job[1].get("hide_stale_hours")]
+    problems, resting = watch_feeds([job for job, _ in watched], [r for _, r in watched])
     for p in problems:
         print(f"  сторож лент: {p['name']} — {'не открывается' if p['kind'] == 'broken' else 'молчит'} с {p['since'][:16]}",
               file=sys.stderr)
     # шлём каждую сборку, даже пустой список: так worker узнаёт, что лента ожила. newest — самая свежая новость
     # каждой ленты: по ней worker отличает «снова пишет» от «отбой, у издания выходной»
-    newest = {r["feed"]: max((i["date"] for i in r["items"] if i.get("date")), default=None) for r in results}
-    reports_api({"feeds": [r["feed"] for r in results], "problems": problems, "resting": resting, "newest": newest}, "feeds")
+    newest = {r["feed"]: max((i["date"] for i in r["items"] if i.get("date")), default=None) for _, r in watched}
+    reports_api({"feeds": [r["feed"] for _, r in watched], "problems": problems, "resting": resting, "newest": newest}, "feeds")
 
     ok = sum(1 for r in results if not r["error"] and r["feed"] not in skip)
     print(f"\nГотово: {ok}/{len(results) - len(skip)} лент, {OUT_DIR / 'index.html'}", file=sys.stderr)
