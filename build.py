@@ -767,11 +767,13 @@ def collect(source: dict, section: dict, previous: dict, skip: set[str]) -> dict
     }
     prev = previous.get(source["feed"])
     if source["feed"] in skip:
-        # очередь до этой ленты ещё не дошла: показываем прошлые новости без пометки об ошибке
+        # очередь до этой ленты ещё не дошла: показываем прошлые новости, а ошибку прошлой попытки сохраняем. Без неё
+        # сторож лент считал пропущенную ленту ожившей: 30.11 бот по кругу слал про каждый сабреддит «не открывается»
+        # и через сборку «снова открывается»
         if prev:
             result["items"] = prev.get("items", [])
             result["fetched"] = prev.get("fetched")
-            for key in ("unmatched", "excluded", "tried"):
+            for key in ("unmatched", "excluded", "tried", "error", "stale"):
                 if key in prev:
                     result[key] = prev[key]
         return result
@@ -1121,7 +1123,7 @@ def main() -> int:
         results = list(pool.map(lambda job: collect(job[0], job[1], previous, skip), jobs))
 
     for r in results:
-        status = f"ОШИБКА {r['error']}" if r["error"] else "в очереди" if r["feed"] in skip else "ok"
+        status = "в очереди" if r["feed"] in skip else f"ОШИБКА {r['error']}" if r["error"] else "ok"
         print(f"{len(r['items']):3d}  {r['name']:<24} {status}", file=sys.stderr)
 
     attach_translations(results)
