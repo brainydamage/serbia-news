@@ -109,7 +109,7 @@ LOCAL_TZ = ZoneInfo("Europe/Belgrade")
 # Reddit без авторизации отвечает примерно на один запрос в минуту, остальным отдаёт 429.
 # Поэтому за сборку с такого хоста скачиваем столько лент, сколько указано, — те, что дольше всех
 # не обновлялись, — а остальные берём из прошлой сборки. При сборке раз в 20 минут
-# каждый из четырёх сабреддитов обновляется примерно раз в час–полтора.
+# каждый из пяти сабреддитов обновляется примерно раз в полтора часа.
 FEEDS_PER_BUILD = {"www.reddit.com": 1}
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 "
@@ -672,7 +672,7 @@ def postponed(jobs: list, previous: dict) -> set[str]:
     skip = set()
     for host, per_build in FEEDS_PER_BUILD.items():
         feeds = [src["feed"] for src, _ in jobs if urlparse(src["feed"]).hostname == host]
-        # по времени последней попытки, а не удачи: иначе лента, которая падает (r/srpska с 17.11 отдаёт 404),
+        # по времени последней попытки, а не удачи: иначе лента, которая падает (с 17.11 RSS Reddit отдаёт 404),
         # навсегда остаётся «самой старой», забирает единственное место в каждой сборке, и остальные не обновляются
         feeds.sort(key=lambda feed: previous.get(feed, {}).get("tried") or previous.get(feed, {}).get("fetched") or "")
         skip.update(feeds[per_build:])
