@@ -892,6 +892,8 @@ def section_meta(config: dict) -> list[dict]:
     meta = []
     for sec in config["sections"]:
         entry = {k: sec.get(k, "") for k in ("id", "title", "note", "title_ru", "note_ru")}
+        if "hide_stale_hours" in sec:
+            entry["hide_stale_hours"] = sec["hide_stale_hours"]
         if "groups" in sec:
             # «groups» — несколько изданий в одной общей карточке (региональные: карточка на регион)
             names = {src["name"] for src in sec["sources"]}
@@ -1049,8 +1051,27 @@ def add_icons(data: dict) -> None:
         src["icon"] = next((f"/icons/{p.name}" for p in sorted(ICONS_DIR.glob(f"{host}.*"))), None)
 
 
+def hide_stale(data: dict) -> dict:
+    """«hide_stale_hours» у раздела в sources.json: ленту, которая не скачивалась дольше этого, на странице не показываем,
+    а раздел без лент — целиком. Так с 17.11.2026 висел Reddit: RSS отдаёт 404, и колонка две недели показывала старое.
+    В data.json всё остаётся (по нему сборка помнит очередь и сторож — с какого времени лента не открывается),
+    так что, как только лента снова скачается, раздел вернётся сам."""
+    now = datetime.now(timezone.utc)
+    limits = {sec["id"]: timedelta(hours=sec["hide_stale_hours"]) for sec in data["sections"] if sec.get("hide_stale_hours")}
+
+    def fresh(src: dict) -> bool:
+        limit = limits.get(src["section"])
+        return not limit or bool(src.get("fetched")) and now - datetime.fromisoformat(src["fetched"]) <= limit
+
+    sources = [s for s in data["sources"] if fresh(s)]
+    shown = {s["section"] for s in sources}
+    return {**data, "sources": sources,
+            "sections": [sec for sec in data["sections"] if sec["id"] not in limits or sec["id"] in shown]}
+
+
 def write_pages(data: dict) -> None:
     """index.html и ru/index.html, sitemap.xml и статика."""
+    data = hide_stale(data)
     # дни ленты (track_days) нужны только сторожу: в страницу их не встраиваем
     page = {**data, "sources": [{k: v for k, v in s.items() if k not in ("days", "tracked")} for s in data["sources"]]}
     payload = json.dumps(page, ensure_ascii=False).replace("</", "<\\/")

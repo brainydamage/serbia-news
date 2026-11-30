@@ -114,6 +114,7 @@
       "title": "Reddit",
       "title_ru": "Reddit",
       "note": "Najpopularnije teme na srpskim sabredditima", "note_ru": "Самое обсуждаемое в сербских сабреддитах",
+      "hide_stale_hours": 48,
       "sources": [
         {"name": "r/serbia", "site": "https://www.reddit.com/r/serbia/", "feed": "https://www.reddit.com/r/serbia/top/.rss?t=day", "ranked": true, "note": "najpopularnije za dan", "note_ru": "лучшее за сутки"},
         {"name": "r/beograd", "site": "https://www.reddit.com/r/beograd/", "feed": "https://www.reddit.com/r/beograd/top/.rss?t=week", "ranked": true, "note": "najpopularnije za nedelju", "note_ru": "лучшее за неделю"},
