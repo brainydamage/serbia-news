@@ -118,8 +118,7 @@
         {"name": "r/serbia", "site": "https://www.reddit.com/r/serbia/", "feed": "https://www.reddit.com/r/serbia/top/.rss?t=day", "ranked": true, "note": "najpopularnije za dan", "note_ru": "лучшее за сутки"},
         {"name": "r/beograd", "site": "https://www.reddit.com/r/beograd/", "feed": "https://www.reddit.com/r/beograd/top/.rss?t=week", "ranked": true, "note": "najpopularnije za nedelju", "note_ru": "лучшее за неделю"},
         {"name": "r/Belgrade", "site": "https://www.reddit.com/r/Belgrade/", "feed": "https://www.reddit.com/r/Belgrade/top/.rss?t=week", "ranked": true, "note": "Beograd na engleskom, za nedelju", "note_ru": "Белград по-английски, лучшее за неделю"},
-        {"name": "r/AskSerbia", "site": "https://www.reddit.com/r/AskSerbia/", "feed": "https://www.reddit.com/r/AskSerbia/top/.rss?t=week", "ranked": true, "note": "pitanja o Srbiji, za nedelju", "note_ru": "вопросы о Сербии, лучшее за неделю"},
-        {"name": "r/srpska", "site": "https://www.reddit.com/r/srpska/", "feed": "https://www.reddit.com/r/srpska/top/.rss?t=week", "ranked": true, "note": "Republika Srpska, za nedelju", "note_ru": "Республика Сербская, лучшее за неделю"}
+        {"name": "r/AskSerbia", "site": "https://www.reddit.com/r/AskSerbia/", "feed": "https://www.reddit.com/r/AskSerbia/top/.rss?t=week", "ranked": true, "note": "pitanja o Srbiji, za nedelju", "note_ru": "вопросы о Сербии, лучшее за неделю"}
       ]
     },
     {
