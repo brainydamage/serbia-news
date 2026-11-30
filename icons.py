@@ -70,7 +70,6 @@ ICONS = {
     "www.bbc.com": "appstore:364147881",
     "www.dw.com": "youtube:@dwsrpski",  # у иконки приложения DW свои скругления со светлым ободком
     "sputnikportal.rs": "https://cdn1.img.sputnikportal.rs/i/favicon/favicon-192x192.png",
-    "www.reddit.com": "appstore:1064216828",
 }
 
 

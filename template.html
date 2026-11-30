@@ -43,7 +43,6 @@
   --c-economy: #9e8f55;
   --c-foreign-sr: #e6b690;
   --c-foreign: #ef7f16;
-  --c-reddit: #8a423a;
   --c-trends: #3087b3;
   --c-regional: #38d64e;
 }
@@ -839,7 +838,7 @@ function ago(iso) {
   return tx(`pre ${d} ${plural(d, "dan", "dana", "dana")}`);
 }
 const favicon = site => `https://www.google.com/s2/favicons?sz=64&domain=${new URL(site).hostname}`;
-// у топа Reddit первая запись — самая популярная, а не самая свежая
+// у «ranked» лент (Google Trends) первая запись — самая популярная, а не самая свежая
 const latest = src => src.items.reduce((max, i) => i.date && i.date > (max || "") ? i.date : max, null);
 const sectionById = Object.fromEntries(DATA.sections.map(s => [s.id, s]));
 
@@ -1373,7 +1372,7 @@ function renderSources() {
         continue;
       }
       const items = src.items.filter(matches);
-      if ((state.q || !src.error) && !items.length) continue;  // пустая лента без ошибки — Reddit ещё ждёт очереди
+      if ((state.q || !src.error) && !items.length) continue;  // пустая лента без ошибки — ещё ждёт очереди (FEEDS_PER_BUILD)
       const expanded = state.expandedCards.has(src.feed) || state.q;
       const shown = expanded ? items : items.slice(0, CARD_LIMIT);
       const card = h("article", { class: "card" },

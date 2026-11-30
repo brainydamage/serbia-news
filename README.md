@@ -3,7 +3,7 @@
 **https://vestomat.rs** · in Russian: **https://vestomat.rs/ru/**
 
 A Serbian news aggregator in the spirit of [infomate.club](https://infomate.club). One page brings together outlets
-critical of SNS and close to it, state, regional and foreign media, Serbian Reddit and what people in Serbia search
+critical of SNS and close to it, state, regional and foreign media and what people in Serbia search
 for on Google.
 
 - full headlines; tapping a headline opens a plate with the lead and a link to the article;
@@ -78,7 +78,7 @@ The code here is written from scratch, but this site would not exist without the
 ## По-русски
 
 Агрегатор новостей о Сербии в духе [infomate.club](https://infomate.club): на одной странице — критичные к SNS и
-близкие к нему, государственные, региональные и иностранные СМИ, сербский Reddit и то, что сербы ищут в Google.
+близкие к нему, государственные, региональные и иностранные СМИ и то, что сербы ищут в Google.
 
 - заголовки целиком; нажатие на заголовок раскрывает плашку с подводкой и ссылкой на статью;
 - перевод заголовков и подводок на русский (Claude, при сборке);
