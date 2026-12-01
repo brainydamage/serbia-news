@@ -607,7 +607,7 @@ const UI = {
   shift: "strelice: mesto za 6 č; desno: broj medija",
   shiftTitle: "Mesto za 6 č",
   freshTitle: "Tema se pojavila pre manje od 6 č",
-  all: "Sve teme",
+  allThemes: "Sve teme",
   fewer: "Skupi ↑",
   fresh: "NOVO",
   shareSite: "Podeli sajt",
@@ -675,7 +675,7 @@ const UI_RU = {
   shift: "стрелки: место за 6 ч; справа: число изданий",
   shiftTitle: "Место за 6 ч",
   freshTitle: "Тема появилась меньше 6 ч назад",
-  all: "Все темы",
+  allThemes: "Все темы",
   fewer: "Свернуть ↑",
   fresh: "NEW",
   shareSite: "Поделиться сайтом",
@@ -1517,7 +1517,7 @@ function renderThemes() {
         arrow(s.shift ?? null), h("span", { class: "ov-o", title: outletCount(s.outlets) }, String(s.outlets)))))),
     stories.length > 10 ? h("button", { class: "ov-more", type: "button", onclick: e => {
       const open = ov.classList.toggle("open");
-      e.currentTarget.textContent = open ? t("fewer") : `${t("all")} ↓`;
+      e.currentTarget.textContent = open ? t("fewer") : `${t("allThemes")} ↓`;
     } }, `${t("all")} ↓`) : null);
   const wrap = h("div", { class: "themes" });
   stories.forEach((s, k) => {
