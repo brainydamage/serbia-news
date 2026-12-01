@@ -17,6 +17,12 @@ on:
         default: "draft"
         type: choice
         options: [draft, channel]
+      # спросить модель заново, даже если ответ за этот день уже сохранён (проверить правку промпта; ≈13 центов)
+      daily_reask:
+        description: "Спросить модель заново"
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [main]
 
@@ -104,6 +110,7 @@ jobs:
           FASTEMBED_CACHE_PATH: cache/fastembed
           DAILY_DAY: ${{ inputs.daily_day }}
           DAILY_TO: ${{ inputs.daily_to }}
+          DAILY_REASK: ${{ inputs.daily_reask }}
 
       - name: Save data
         uses: actions/cache/save@v4

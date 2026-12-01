@@ -19,7 +19,7 @@
 
 Сводку за любой день сейчас — запуск сборки руками с днём: gh workflow run build -f daily_day=2026-11-25
 (или «Run workflow» на GitHub, поле daily_day). Ручной запуск шлёт черновик в чат жалоб — посмотреть новое
-оформление; с daily_to=channel — в канал, а если пост за этот день там уже есть, правит его, а не шлёт второй. Ответ модели за день хранится, пост из него собирается заново — повтор не стоит нового запроса.
+оформление; с daily_reask — ещё и спросит модель заново (проверить промпт; ≈13 центов); с daily_to=channel — в канал, а если пост за этот день там уже есть, правит его, а не шлёт второй. Ответ модели за день хранится, пост из него собирается заново — повтор не стоит нового запроса.
 
     .venv/bin/python daily.py [stories.json] [archive.json]   — локально: какие темы попали бы в сводку сейчас и что
                                                                  увидела бы модель, без запроса к ней и без отправки
@@ -27,6 +27,7 @@
 import html
 import json
 import os
+import re
 import sys
 import traceback
 from datetime import date, datetime, time, timedelta, timezone
@@ -65,8 +66,9 @@ DAYS = ["понедельник", "вторник", "среда", "четвер�
 PROMPT = """Ты пишешь вечернюю сводку новостей Сербии за день для Telegram-канала на русском языке. Читатели — русскоязычные люди, живущие в Сербии или следящие за ней.
 Вход — JSON: themes — самые обсуждаемые темы дня, id вида T…: name — название темы; outlets — сколько изданий писали о ней за сутки; sides — заголовки и пересказы новостей темы за сутки по сторонам: independent — издания, критичные к SNS (правящей партии), mainstream — крупные порталы, state — государственные СМИ, progov — издания, близкие к SNS. Стороны, которой нет, о теме за день не писали.
 Выбери до 5 самых важных тем и верни их в порядке важности, самую важную первой. Важность — не число публикаций, а значение для страны и для жизни людей в Сербии: власть и политика, суды и громкие дела, законы и решения, экономика и цены, безопасность, протесты, крупные происшествия и их последствия. Число изданий — подсказка, а не правило. Криминальная хроника, частная трагедия или скандал без общественного значения — только если важнее за день ничего нет. Если две темы — про одну и ту же ситуацию, бери одну.
+У темы может быть yesterday: true — её уже показывали в сводке вчера, читатель знает общий фон. Не начинай с вводной о ситуации, пиши, что произошло именно сегодня. При прочих равных тема, которую вчера показывали и по которой сегодня нет нового поворота, уступает теме с новым; без нового поворота тема — только если важнее за день ничего нет. Чего именно было вчера, ты не знаешь, и не пытайся угадать: пересказывай только сегодняшние заголовки.
 Для каждой выбранной темы верни:
-- what — что произошло за день, одно-два коротких предложения, до 220 знаков. Факты, которые подтверждают разные стороны, без оценок. Если тема длится не первый день — что нового сегодня. Имена — как принято по-русски («Вучич», «Скупщина»), сербские названия изданий и партий — латиницей.
+- what — что произошло за день, одно-два коротких предложения, до 220 знаков. Факты, которые подтверждают разные стороны, без оценок. Только то, что прямо сказано в заголовках и пересказах этой темы во входе: каждое число, имя, должность, дата и причина — оттуда. Не добавляй фон, причины, последствия и прогнозы от себя, не домысливай, чего в заголовках нет; если стороны расходятся в фактах — напиши только то, в чём они сходятся. Заголовков мало — пиши короче, не дополняй. Имена — как принято по-русски («Вучич», «Скупщина»), сербские названия изданий и партий — латиницей.
 - sides — для каждой стороны, которая писала о теме: side — сторона (independent, mainstream, state, progov), pick — номер заголовка из её списка (число в квадратных скобках), который лучше всего показывает, как эта сторона подала тему: что выносит вперёд, кого цитирует, как называет событие. Если у стороны все заголовки одинаково сухие — самый информативный. Не бери заголовки-видео без смысла, «онлайн»-ленты и заголовки, по которым непонятно, о чём речь.
 Без кавычек вокруг ответа, без хэштегов и эмодзи."""
 SCHEMA = {
@@ -166,14 +168,22 @@ def name_of(state: dict, sid: str, urls: list[str]) -> str:
     return it.get("what") or it["title"]
 
 
-def request_of(state: dict, vectors: dict, themes: list[tuple[str, list[str]]]) -> str:
-    """Вход модели: темы с новостями по сторонам (заголовок перевода и «что произошло»)."""
+def yesterday_of(state: dict, day: str) -> set[str]:
+    """Сюжеты, что вчера вошли в сводку (state["daily"][вчера]["themes"]); нет вчерашней сводки — пусто."""
+    prev = (date.fromisoformat(day) - timedelta(days=1)).isoformat()
+    return set(state.get("daily", {}).get(prev, {}).get("themes", []))
+
+
+def request_of(state: dict, vectors: dict, themes: list[tuple[str, list[str]]], before: set[str] = frozenset()) -> str:
+    """Вход модели: темы с новостями по сторонам (заголовок перевода и «что произошло»); before — сюжеты вчерашней
+    сводки: у такой темы yesterday: true."""
     def line(u: str) -> str:
         it = state["items"][u]
         return f'{it["source"]}: {it["title"]}' + (f' — {it["what"]}' if it.get("what") else "")
 
     return json.dumps({"themes": [
         {"id": f"T{k}", "name": name_of(state, sid, urls), "outlets": len({state["items"][u]["source"] for u in urls}),
+         **({"yesterday": True} if sid in before else {}),
          "sides": {side: [f"[{i}] {line(u)}" for i, u in enumerate(news[:SHOWN])]
                    for side, news in by_side(state, vectors, urls).items()}}
         for k, (sid, urls) in enumerate(themes)]}, ensure_ascii=False)
@@ -189,6 +199,32 @@ def resolve_picks(state: dict, vectors: dict, themes: list[tuple[str, list[str]]
         sides = by_side(state, vectors, themes[int(n)][1])
         t["picks"] = {a["side"]: sides[a["side"]][a["pick"]] for a in t.get("sides", [])
                       if a.get("side") in sides and isinstance(a.get("pick"), int) and 0 <= a["pick"] < min(SHOWN, len(sides[a["side"]]))}
+
+
+def numbers(text: str) -> list[str]:
+    """Числа текста цифрами: «62 186», «7,5», «2027» → «62186», «75», «2027» (только цифры — форма записи не важна)."""
+    return [re.sub(r"\D", "", m) for m in re.findall(r"\d{1,3}(?:[\s\u00a0]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?", text)]
+
+
+def check_facts(state: dict, vectors: dict, themes: list[tuple[str, list[str]]], answer: dict) -> None:
+    """Страховка от выдумок модели: предложение в what, где есть число, которого нет в том, что модель видела по теме
+    (заголовки и пересказы, SHOWN на сторону, и название темы), — вычёркиваем; осталось пусто — тема идёт без текста,
+    только с таблицей. Число — самая частая и самая заметная выдумка; имена по падежам не проверить. Вычеркнутое — в
+    stderr, чтобы видеть, как часто модель выдумывает."""
+    for t in answer.get("themes", []):
+        n = t.get("id", "")[1:]
+        if not (n.isdigit() and int(n) < len(themes)):
+            continue
+        sid, urls = themes[int(n)]
+        seen = [state["items"][u] for news in by_side(state, vectors, urls).values() for u in news[:SHOWN]]
+        source = numbers(" ".join([name_of(state, sid, urls)] + [f'{it["title"]} {it.get("what", "")}' for it in seen]))
+        keep, dropped = [], []
+        for sentence in re.split(r"(?<=[.!?])\s+", t.get("what", "").strip()):
+            bad = [d for d in numbers(sentence) if not any(d in s for s in source)]
+            (dropped if bad else keep).append(sentence)
+        if dropped:
+            print(f"Сводка дня: {t['id']} — вычеркнуто, чисел нет во входе: {dropped}", file=sys.stderr)
+            t["what"] = " ".join(keep)
 
 
 def chosen(themes: list[tuple[str, list[str]]], answer: dict) -> list[tuple[tuple[str, list[str]], dict]]:
@@ -332,7 +368,8 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
         return
     # ответ модели хранится: пост собирается из него заново при каждой отправке — правка оформления не стоит нового
     # запроса. Нет ответа (сводка до 26.11 — только текст) — спрашиваем
-    if today.get("v") != VERSION:  # ответа нет или он для прежнего вида поста — спрашиваем
+    reask = forced and os.environ.get("DAILY_REASK") == "true"  # ручной запуск с «спросить заново» — проверить промпт
+    if today.get("v") != VERSION or reask:  # ответа нет или он для прежнего вида поста — спрашиваем
         themes = pick(state, since, until)
         if not themes:
             print("Сводка дня: тем за сутки нет", file=sys.stderr)
@@ -340,10 +377,11 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
         import anthropic
 
         client = anthropic.Anthropic(max_retries=translate.API_RETRIES)
-        answer, usage = stories.ask_model(client, PROMPT, request_of(state, vectors, themes), SCHEMA, EFFORT,
-                                          MODEL, PRICE)
+        answer, usage = stories.ask_model(client, PROMPT, request_of(state, vectors, themes, yesterday_of(state, day)),
+                                          SCHEMA, EFFORT, MODEL, PRICE)
         spend("сводка", usage)
         resolve_picks(state, vectors, themes, answer)
+        check_facts(state, vectors, themes, answer)
         today.update({"answer": answer, "candidates": [sid for sid, _ in themes], "since": since, "until": until,
                       "v": VERSION})
         print(f"Сводка дня: {len(chosen(themes, answer))} тем из {len(themes)} кандидатов, ≈ ${usage['usd']:.3f}",
