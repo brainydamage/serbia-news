@@ -178,8 +178,9 @@ async function report(request, env, ctx) {
   const limitKey = `ip:${ip}:${Math.floor(Date.now() / 3600e3)}`;
   const count = Number(await env.REPORTS.get(limitKey)) || 0;
   if (count >= PER_IP_PER_HOUR) return json({ error: "too many" }, 429);
+  const dataUrl = env.DATA_URL || DATA_URL;
   const [found] = await Promise.all([
-    findItem(url, env.DATA_URL || DATA_URL),
+    findItem(url, dataUrl).then(hit => hit || (body.kind === "essence" ? null : findThemeItem(url, dataUrl))),
     env.REPORTS.put(limitKey, String(count + 1), { expirationTtl: 3600 }),
   ]);
   if (!found) return json({ error: "unknown item" }, 404);
@@ -971,6 +972,20 @@ async function findItem(url, dataUrl, ready = () => true) {
       const item = src.items.find(i => i.url === url && i.ru && (fresh || ready(i)));
       if (item) return { item, src };
     }
+  }
+  return null;
+}
+
+// вид «Темы» показывает и новости старше ленты — из themes.json (sr — оригинал, ru — перевод заголовка). Жалоба на такую
+// новость раньше падала с 404 «unknown item»: 01.12 на RTV о граффити в Загребе («Пуповича» вместо «Пуповца»). Перевести
+// её заново сборка уже не сможет (её нет в лентах, итог — «gone»), но жалоба дойдёт в Telegram, и слово попадёт в словарь
+async function findThemeItem(url, dataUrl) {
+  const response = await fetch(new URL("themes.json", dataUrl), { cf: { cacheTtl: 300, cacheEverything: true } });
+  if (!response.ok) return null;
+  const themes = await response.json();
+  for (const story of themes.stories || []) {
+    const x = (story.items || []).find(i => i.url === url);
+    if (x?.ru) return { item: { url, title: x.sr, ru: { title: x.ru } }, src: { name: x.source } };
   }
   return null;
 }
