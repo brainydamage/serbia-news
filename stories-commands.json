@@ -135,6 +135,7 @@
     {"id":133,"t":"2026-11-29 17:19:35","message":742,"do":"fix","day":"2026-11-29","which":16},
     {"id":134,"t":"2026-11-30 12:31:51","message":null,"do":"move","news":["https://www.politika.rs/scc/clanak/807500/bps-pokusana-provala-u-ekspozituru-na-novom-beogradu","https://sputnikportal.rs/20261130/pokusaj-provale-u-ekspozituru-postanske-stedionice-u-nehruovoj-1206179175.html","https://www.euronews.rs/srbija/aktuelno/254297/pokusaj-provale-u-ekspozituru-postanske-stedionice/vest","https://www.tanjug.rs/srbija/hronika/302120/postanska-stedionica-pokusana-provala-u-ekspozituru-banke-u-nehruovoj-pricinjena-materijalna-steta/vest","https://www.espreso.co.rs/vesti/drustvo/1632458/pokusaj-provale-u-postansku-stedionicu-na-novom-beogradu-hitno-se-oglasila-banka","https://www.alo.rs/vesti/drustvo/17076548/pokusaj-provale-u-postanskoj-stedionici-na-novom-beogradu-oglasila-se-banka.html","https://mondo.rs/Info/Crna-hronika/a2318684/pokusaj-provale-u-postansku-stedionicu-na-novom-beogradu.html","https://www.pink.rs/hronika/831976/drama-na-novom-beogradu-pokusaj-provale-u-postanskoj-stedionici-oglasila-se-banka-mup-obavesten-o-incidentu"],"to":"s17702"},
     {"id":135,"t":"2026-11-30 17:05:37","message":null,"do":"rename","story":"s16649"},
-    {"id":136,"t":"2026-11-30 23:17:34","message":801,"do":"fix","day":"2026-11-30","which":27}
+    {"id":136,"t":"2026-11-30 23:17:34","message":801,"do":"fix","day":"2026-11-30","which":27},
+    {"id":137,"t":"2026-12-01 13:30:03","message":806,"do":"fix","day":"2026-12-01","which":2}
   ]
 }
