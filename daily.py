@@ -385,8 +385,15 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
     done = state.setdefault("daily", {})
     for old in [d for d in done if d < (datetime.fromisoformat(day) - timedelta(days=KEEP_DAYS)).date().isoformat()]:
         del done[old]
-    today = done.setdefault(day, {})
     forced = bool(os.environ.get("DAILY_DAY", "").strip())  # ручной запуск — отправить ещё раз, хоть и отправляли
+    # черновик ручного запуска — под своим ключом: иначе он затирал бы то, что реально ушло в канал (themes, answer), а
+    # завтрашняя сводка сравнивает себя именно с ним (yesterday_of). 02.12 черновик за 1.12 стёр опубликованную сводку,
+    # и ГАК вчерашней не нашлась. Черновик начинает с копии настоящей — ответ модели не спрашивается заново
+    draft = forced and os.environ.get("DAILY_TO", "draft") != "channel"
+    key = f"{day}~draft" if draft else day
+    if draft and key not in done and day in done:
+        done[key] = json.loads(json.dumps(done[day]))
+    today = done.setdefault(key, {})
     if today.get("sent") and not forced:
         return
     # ответ модели хранится: пост собирается из него заново при каждой отправке — правка оформления не стоит нового
@@ -423,7 +430,6 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
     today["themes"] = [sid for (sid, _), _ in picked]
     # ручной запуск — черновиком в чат жалоб, если не отмечено «в канал» (DAILY_TO=channel): тогда worker правит
     # уже опубликованный пост, а не шлёт второй
-    draft = forced and os.environ.get("DAILY_TO", "draft") != "channel"
     reply = translate.reports_api({"day": day, "text": today["text"], "rich": today["rich"], "again": forced,
                                    "draft": draft}, "daily")
     if reply and reply.get("ok"):
