@@ -793,7 +793,8 @@ SHIFT_HOURS = 6  # «место за 6 ч» в списке тем на глав
 
 
 def rank_shifts(state: dict, shown: list[str], now: str) -> dict[str, int | None]:
-    """На сколько мест тема поднялась (+) или опустилась (−) за SHIFT_HOURS; None — тема тогда ещё не писалась.
+    """На сколько мест тема поднялась (+) или опустилась (−) за SHIFT_HOURS; None — тема тогда ещё не писалась или была
+    за пределами топа (SHOW_TOP): места считаются только по топу, иначе выходит «▲99» с 130-го места.
     Историю не храним: горячесть пересчитывается на тот момент по новостям, вышедшим до него (как stories.heat), и
     сравниваются места среди видимых сюжетов. Состав сюжета берётся нынешний — после склеек цифра приблизительная."""
     then = datetime.fromisoformat(now) - timedelta(hours=SHIFT_HOURS)
@@ -812,7 +813,7 @@ def rank_shifts(state: dict, shown: list[str], now: str) -> dict[str, int | None
         weight = stories.FOREIGN_HEAT if state.get("serbia", {}).get(sid) == "foreign" else 1
         weight *= stories.ROUTINE_HEAT if state.get("routine", {}).get(sid) else 1
         heats[sid] = weight * sum(0.5 ** ((then - t) / stories.HEAT_HALF_LIFE) for t in latest.values())
-    before = {sid: i for i, sid in enumerate(sorted(heats, key=lambda sid: heats[sid], reverse=True))}
+    before = {sid: i for i, sid in enumerate(sorted(heats, key=lambda sid: heats[sid], reverse=True)[:stories.SHOW_TOP])}
     return {sid: (before[sid] - k if sid in before else None) for k, sid in enumerate(shown)}
 
 
