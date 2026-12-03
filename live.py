@@ -50,6 +50,8 @@ SHOWN = 5  # сколько новостей каждой стороны за WI
 BEFORE = 6  # и сколько новостей темы до вспышки — что было известно раньше
 FEEDBACK = 30
 SIDES = ["independent", "mainstream", "state", "progov"]
+# под каждой молнией — отсылка к вечерней сводке: канал срочного приводит читателей в Daily
+FOOTER = '<i>Итоги дня в 20:00 — <a href="https://t.me/vestomat_daily">@vestomat_daily</a></i>'
 MODEL = "claude-opus-5-5"
 PRICE = (4.0, 20.0)  # вход / выход за 1M токенов, $ — как в daily.py
 EFFORT = "medium"
@@ -230,9 +232,10 @@ def links(state: dict, vectors: dict, urls: list[str], picks: list[dict]) -> lis
 
 
 def compose(state: dict, text: str, urls: list[str]) -> str:
-    """Молния (HTML sendMessage): ⚡ факт жирным, ниже — ссылки, названия изданий через запятую."""
+    """Молния (HTML sendMessage): ⚡ факт жирным, ниже — ссылки, названия изданий через запятую, и последней строкой —
+    куда идти за итогами дня (FOOTER)."""
     refs = ", ".join(f'<a href="{esc(u)}">{esc(state["items"][u]["source"])}</a>' for u in urls)
-    return f"⚡ <b>{esc(text.strip())}</b>" + (f"\n\n{refs}" if refs else "")
+    return f"⚡ <b>{esc(text.strip())}</b>" + (f"\n\n{refs}" if refs else "") + f"\n\n{FOOTER}"
 
 
 def post(state: dict, vectors: dict, now: str, tz, spend) -> None:
