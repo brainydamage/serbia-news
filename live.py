@@ -39,6 +39,10 @@ WINDOW = timedelta(minutes=60)
 MIN_OUTLETS = 8  # за WINDOW — столько изданий
 MIN_SIDES = 3  # и столько основных сторон: тема одной стороны — её повестка, а не срочное
 AGAIN = timedelta(hours=3)  # одну тему спрашиваем не чаще: вспышка длится часа два-три
+# после поста о теме второй пост о ней раньше — только исключительное: 03.12 ушли две молнии за 15 минут — Вучич
+# предложил SNS не идти на выборы, и комитет это решил. Модель сочла решение новым событием
+SAME_THEME = timedelta(hours=3)
+RECENT = timedelta(hours=12)  # посты канала за столько видит модель — любой темы: одно событие бывает в двух темах
 FRESH = timedelta(hours=3)  # новость, опубликованная раньше, в вспышку не идёт: кэш пропал — сборка видит всё разом
 PER_DAY = 3
 NIGHT = (23, 7)  # с 23:00 до 7:00 по Белграду — только исключительное
@@ -58,7 +62,7 @@ EFFORT = "medium"
 
 PROMPT = """Ты дежурный редактор Telegram-канала срочных новостей Сербии на русском языке. Читатели — русскоязычные люди, живущие в Сербии: россияне, белорусы, украинцы и другие. Вечером у них есть отдельная сводка дня, поэтому сюда — только то, что нужно узнать сейчас, а не вечером. Лишний пост раздражает, пропуск обесценивает канал. Если сомневаешься — не срочно.
 
-Вход — JSON: candidates — темы, о которых за последний час резко начали писать сербские издания, id вида C…: name — название темы; outlets_hour — сколько изданий написали за час; age_hours — сколько часов тема идёт; hour — новости за последний час по сторонам (independent — критичные к правящей партии SNS, mainstream — крупные порталы, state — государственные СМИ, progov — близкие к SNS), в квадратных скобках номер; before — что писали в этой теме раньше; posted — что канал уже отправлял об этой теме. Ещё: night — сейчас ночь; posted_today — сколько срочных постов уже было сегодня (предел 3); editor — поправки редактора канала к прошлым решениям: учитывай их как прецеденты, они важнее общих правил.
+Вход — JSON: candidates — темы, о которых за последний час резко начали писать сербские издания, id вида C…: name — название темы; outlets_hour — сколько изданий написали за час; age_hours — сколько часов тема идёт; hour — новости за последний час по сторонам (independent — критичные к правящей партии SNS, mainstream — крупные порталы, state — государственные СМИ, progov — близкие к SNS), в квадратных скобках номер; before — что писали в этой теме раньше; posted — что канал уже отправлял об этой теме и сколько минут назад. Ещё: recent — все посты канала за последние 12 часов, о любой теме, со временем; night — сейчас ночь; posted_today — сколько срочных постов уже было сегодня (предел 3); editor — поправки редактора канала к прошлым решениям: учитывай их как прецеденты, они важнее общих правил.
 
 Срочно (urgent) — новое событие, которое меняет повседневную жизнь человека в Сербии или касается его безопасности:
 - решения власти, которые касаются жизни людей: цены, тарифы, налоги, зарплаты, пенсии, законы и правила, которые вступают в силу, отставка правительства или премьера, назначение выборов;
@@ -73,7 +77,9 @@ PROMPT = """Ты дежурный редактор Telegram-канала сро�
 - мировая политика, в том числе решения ЕС, России, США, Косово — если они не меняют жизнь в Сербии прямо сейчас;
 - бытовая криминальная хроника: ДТП, находка тела, бытовые убийства, драки — если нет угрозы многим;
 - заявления, обвинения, перепалки и интервью политиков без нового события; встречи с послами, визиты, рутинные заседания, анонсы;
-- развитие темы, о которой канал уже писал, если нет нового события (было задержание — теперь подробности допроса: не срочно; назначили преемника — срочно).
+- развитие темы, о которой канал уже писал, если нет нового события (было задержание — теперь подробности допроса: не срочно; назначили преемника — срочно);
+- то же событие, что уже есть в posted или recent, другими словами или с подробностями. Предложение и его принятие, анонс и сам факт, заявление и решение по нему в тот же день — одно событие: если канал уже написал о предложении, то его принятие — не срочно, кроме случая, когда решили иначе, чем предлагали;
+- предложение, которое вот-вот рассмотрят (заседание идёт, голосование сегодня), — подожди решения: срочно будет оно.
 Чем больше постов уже было сегодня, тем выше планка. Ночью — только исключительное.
 
 Для каждого кандидата верни: id; level — no, urgent или exceptional; reason — почему, одной короткой фразой (её прочитает редактор). Для urgent и exceptional ещё:
@@ -181,6 +187,7 @@ def request_of(state: dict, vectors: dict, found: list[tuple[str, list[str]]], l
                feedback: list[dict]) -> str:
     t = datetime.fromisoformat(now)
     day = local_day(now, tz)
+    ago = lambda p: int((t - datetime.fromisoformat(p["t"])).total_seconds() // 60)
     out = []
     for k, (sid, urls) in enumerate(found):
         story = state["stories"][sid]
@@ -192,7 +199,7 @@ def request_of(state: dict, vectors: dict, found: list[tuple[str, list[str]]], l
             "hour": {s: [f"[{i}] {line(state, u)}" for i, u in enumerate(news)]
                      for s, news in by_side(state, vectors, urls).items()},
             "before": [line(state, u) for u in typical(vectors, earlier[-60:])[:BEFORE]],
-            "posted": [p["text"] for p in live["posts"] if p["sid"] == sid and p.get("sent")],
+            "posted": [f'{ago(p)} мин назад: {p["text"]}' for p in live["posts"] if p["sid"] == sid and p.get("sent")],
         })
     editor = []
     for f in feedback[-FEEDBACK:]:
@@ -201,7 +208,9 @@ def request_of(state: dict, vectors: dict, found: list[tuple[str, list[str]]], l
         if verdict and f.get("text"):
             mine = f' (ты решил: {f["why"]})' if f.get("why") else ""  # пропуск — и почему модель сочла его несрочным
             editor.append(f'{verdict}: «{f["text"]}»{mine}' + (f' — редактор: {f["reason"]}' if f.get("reason") else ""))
-    return json.dumps({"night": is_night(now, tz),
+    recent = [f'{ago(p)} мин назад: {p["text"]}' for p in live["posts"]
+              if p.get("sent") and p["t"] > (t - RECENT).isoformat()]
+    return json.dumps({"night": is_night(now, tz), "recent": recent,
                        "posted_today": sum(1 for p in live["posts"] if p.get("sent") and p["day"] == day),
                        "editor": editor, "candidates": out}, ensure_ascii=False)
 
@@ -294,7 +303,8 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
         level = a.get("level", "no")
         name = name_of(state, sid, urls)
         verdicts.append(f"{name[:50]} — {level}")
-        go = level == "exceptional" or (level == "urgent" and not night)
+        lately = any(p["sid"] == sid and p["t"] > (t - SAME_THEME).isoformat() for p in live["posts"])
+        go = level == "exceptional" or (level == "urgent" and not night and not lately)
         today = sum(1 for p in live["posts"] if p["day"] == day)
         if go and a.get("text", "").strip() and today < PER_DAY:
             chosen = links(state, vectors, urls, a.get("picks", []))
@@ -304,7 +314,8 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
             live["posts"].append(p)
             send(p)
         else:
-            why = a.get("reason", "") if not go else "ночь" if level == "urgent" else f"предел {PER_DAY} в день"
+            why = (a.get("reason", "") if level == "no" else f"о теме уже писали меньше {SAME_THEME.seconds // 3600} ч назад"
+                   if not go and lately else "ночь" if not go else f"предел {PER_DAY} в день")
             live["rejected"].append({"t": now, "sid": sid, "name": name, "level": level, "reason": why})
     print(f"Live: {len(found)} со вспышкой ({'; '.join(verdicts)}), ≈ ${usage['usd']:.3f}"[:500], file=sys.stderr)
 
