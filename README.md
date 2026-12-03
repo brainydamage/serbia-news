@@ -37,8 +37,8 @@ for on Google.
   to the articles, one per side.
 - `live.py` — Vestomat Live: every build looks for themes that suddenly took off (8+ outlets from 3+ sides within an
   hour), and Claude Opus decides whether each one changes everyday life in Serbia enough to tell readers now. Urgent
-  ones go out as a one-line flash with links to 2–3 outlets ([@vestomat_live](https://t.me/vestomat_live); for now as
-  drafts to the reports chat), at most 3 a day, only the exceptional at night. Buttons under each post and a daily list
+  ones go out as a one-line flash with links to 2–3 outlets ([@vestomat_live](https://t.me/vestomat_live), with a copy
+  carrying feedback buttons in the reports chat), at most 3 a day, only the exceptional at night. Buttons under each post and a daily list
   of what was judged not urgent let the editor correct it; the corrections go back to the model as precedents.
 - `template.html` — the page itself: the data is embedded into it and rendered with JS.
 - `worker/` — a Cloudflare Worker: reader reports (bad translation, bad description) to Telegram, AI descriptions
