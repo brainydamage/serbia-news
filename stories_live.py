@@ -1346,6 +1346,42 @@ def name_slugs(state: dict, vectors: dict, ask) -> int:
 # всех сюжетов. Ни «кто больше» (всегда побеждала сторона с большим числом изданий), ни ротация по дням
 SR_SPECTRUM = ["independent", "mainstream", "state", "progov"]
 SR_FIRST = 5  # сколько свежих новостей сюжета видно на главной; все — на странице сюжета
+# 03.12: пять самых свежих часто были перепечатками одного лагеря (Informer, Pink, Srbija Danas за 15 минут), так что
+# на главной — по одной свежей от каждой стороны, а не просто пять последних. Сторона, что молчит дольше окна, места
+# не берёт: её трёхдневная новость над сегодняшней сбивала бы с толку, а молчание и так видно в «Писали»
+SR_FIRST_WINDOW = timedelta(hours=36)
+
+
+def diverse_preview(news: list, section_of, source_of, when_of, core: list, n: int = SR_FIRST) -> list:
+    """n новостей для карточки темы из news (свежие сверху): сначала самая свежая от каждой основной стороны (core),
+    потом от остальных разделов (региональные, иностранные…) — внутри — кто писал позже, первыми; затем свежие от ещё
+    не показанных изданий; затем что осталось.
+    Берутся только новости не старше SR_FIRST_WINDOW от самой свежей; если их меньше n — просто самые свежие.
+    Порядок показа — по времени, свежие сверху."""
+    if len(news) <= n:
+        return list(news)
+    top = datetime.fromisoformat(when_of(news[0]))
+    recent = [u for u in news if top - datetime.fromisoformat(when_of(u)) <= SR_FIRST_WINDOW]
+    if len(recent) <= n:
+        return news[:n]
+    picked, camps, outlets = [], set(), set()
+    for main in (True, False):  # по одной от стороны: первой встречается самая свежая
+        for u in recent:
+            if (section_of(u) in core) == main and section_of(u) not in camps and len(picked) < n:
+                picked.append(u)
+                camps.add(section_of(u))
+                outlets.add(source_of(u))
+    for u in recent:  # добор — издания, которых ещё нет
+        if len(picked) < n and u not in picked and source_of(u) not in outlets:
+            picked.append(u)
+            outlets.add(source_of(u))
+    for u in recent:
+        if len(picked) < n and u not in picked:
+            picked.append(u)
+    order = {u: i for i, u in enumerate(news)}
+    return sorted(picked, key=order.get)
+
+
 SR_CAMP_FIRST = 8  # на странице сюжета — сколько новостей каждой стороны видно сразу
 # большая тема на странице — по эпизодам: 22.11 s9278 (учредительное заседание Скупщины, 2000 новостей за неделю)
 # сплошной лентой по дням читать было невозможно. Эпизоды — группы похожих новостей (k-means по векторам), названия
@@ -2119,12 +2155,13 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
                     f'{L["since"]} {local(story["created"], "%d.%m.")}')
             more = (f'<a class="all" href="{slug_of(sid)}/" target="_blank">{L["all"]} {count(len(urls), *L["news"])} →</a>'
                     if len(news) > SR_FIRST else f'<a class="all" href="{slug_of(sid)}/" target="_blank">{L["page"]} →</a>')
-            preview = news[:SR_FIRST]  # самые свежие
+            preview = diverse_preview(news, lambda u: state["items"][u]["section"], lambda u: state["items"][u]["source"], when,
+                                      core)
             cards.append(
                 f'<article class="story" id="{sid}"><div class="lhs"><h2><span class="rank">{k}</span><a href="{slug_of(sid)}/" '
                 f'target="_blank">{e(title)}</a></h2><div class="indent"><p class="meta">{meta}</p>{balance}</div></div>'
                 f'<div class="rhs indent"><ul class="items">{"".join(row(u) for u in preview)}</ul>{more}</div></article>')
-            if lang == "sr":  # для главной: обоих языков сразу, новости — свежие SR_FIRST
+            if lang == "sr":  # для главной: обоих языков сразу, новости — те же, что в карточке
                 stories_data.append({
                     "id": sid, "slug": slug_of(sid), "news": len(urls), "outlets": outlets, "created": story["created"], "shift": shifts[sid],
                     "title": {"sr": title, "ru": ru_head}, "wrote": [c for c in core if per_camp.get(c)],
