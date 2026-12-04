@@ -8,7 +8,8 @@
 //   🆕 на рынке появился новый кандидат (Polymarket переименовал заготовку «Person X» — так 26.10 появился Саичич).
 // POST /market {items: [{url, source, title, ru, date}]} — от сборки (build.py, market_news): свежие новости о выборе
 //   премьера и кандидатах, с ценами лидеров.
-// Бот: «/poly» — цены кандидатов и что держат игроки из списка; «/poly_here» в любом чате с ботом — слать монитор туда.
+// Бот: «/poly» — цены кандидатов и что держат игроки из списка; «/poly_here» в любом чате с ботом — слать монитор туда;
+//   «/alert Фриц < 12» — 🔔 один раз, когда цена «Да» кандидата дойдёт до порога (см. alertCommand), KV "market_alerts".
 // Куда: MARKET_CHAT_ID, без него — чат, где сказали «/poly_here» (KV "market_chat"); пока такого нет, монитор молчит, только
 // запоминает увиденное — чат жалоб не засоряем. Состояние — KV "market": какие сделки уже прислали, когда
 // была последняя тревога о цене каждого кандидата, известные кандидаты. Пишем в KV, только когда есть что прислать:
@@ -142,7 +143,8 @@ export async function candidates() {
     const name = m.groupItemTitle || m.question;
     if (/^Person [A-Z]+$/.test(name) || m.closed || !Number(m.volume)) continue;
     const price = Number(JSON.parse(m.outcomePrices || "[0]")[0]);
-    out.set(m.conditionId, { name, slug: m.slug, yes: JSON.parse(m.clobTokenIds || "[]")[0], price, day: Number(m.oneDayPriceChange || 0) });
+    out.set(m.conditionId, { name, slug: m.slug, yes: JSON.parse(m.clobTokenIds || "[]")[0], price, day: Number(m.oneDayPriceChange || 0),
+      bid: Number(m.bestBid || 0), ask: Number(m.bestAsk || 0) });
   }
   return out;
 }
@@ -217,6 +219,17 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
 
   const cands = await candidates();
 
+  // ценовые уведомления — первыми: они важнее всего остального и не должны попасть в «…и ещё N»
+  const alerts = (await env.REPORTS.get("market_alerts", "json")) || [];
+  const left = alerts.filter(a => {
+    const c = cands.get(a.cid);
+    if (!c || !reached(a, c.price)) return true;
+    messages.push(`🔔 <b>${esc(short(c.name))}</b>: «Да» ${cents(c.price)} — ${a.op === "<" ? "ниже" : "выше"} ${a.cents}¢\n` +
+      `${quotes(c)} · <a href="${EVENT_URL}/${c.slug}">рынок</a>`);
+    return false;
+  });
+  if (left.length !== alerts.length) await env.REPORTS.put("market_alerts", JSON.stringify(left));
+
   // новые кандидаты: в первый раз только запоминаем список
   const names = [...cands.values()].map(c => c.name);
   let known = state.known || names;
@@ -285,6 +298,67 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
   return { sent: messages.length, errors };
 }
 
+// ценовые уведомления: {id, cid, op "<" или ">", cents}; срабатывают один раз по цене «Да», как на сайте Polymarket
+const reached = (a, price) => (a.op === "<" ? price * 100 <= a.cents : price * 100 >= a.cents);
+const quotes = c => c.ask && c.bid ? `купить ДА ${cents(c.ask)}, продать ${cents(c.bid)}` : `«Да» ${cents(c.price)}`;
+const plain = s => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ё/g, "е").replace(/đ/g, "dj").toLowerCase();
+const ALERT_HELP = "Уведомление о цене «Да» — один раз, когда дойдёт до порога (в центах, они же %):\n" +
+  "/alert Фриц < 12 — когда опустится до 12¢\n/alert Шошкич > 15 — когда поднимется до 15¢\n" +
+  "/alerts — список, /unalert 2 — убрать второе, /unalert all — все";
+
+function findCandidate(cands, query) {
+  const q = plain(query.trim());
+  const all = [...cands.entries()];
+  const exact = all.filter(([, c]) => plain(short(c.name)) === q || plain(c.name) === q);
+  if (exact.length) return exact;
+  return all.filter(([, c]) => plain(short(c.name)).includes(q) || plain(c.name).includes(q));
+}
+
+function alertList(alerts, cands) {
+  if (!alerts.length) return "Уведомлений о цене нет";
+  return "🔔 Уведомления о цене:\n" + alerts.map((a, i) => {
+    const c = cands.get(a.cid);
+    return `${i + 1}. ${c ? short(c.name) : a.name} ${a.op === "<" ? "≤" : "≥"} ${a.cents}¢${c ? ` (сейчас ${cents(c.price)})` : ""}`;
+  }).join("\n");
+}
+
+// команды /alert, /alerts, /unalert → текст ответа (простой, без HTML)
+export async function alertCommand(env, text) {
+  const [, command, rest = ""] = text.trim().match(/^\/(alerts|unalert|alert)(?:@\w+)?\s*([\s\S]*)$/i) || [];
+  if (!command) return null;
+  const alerts = (await env.REPORTS.get("market_alerts", "json")) || [];
+  const cands = await candidates();
+  if (/^alerts$/i.test(command) || (/^alert$/i.test(command) && !rest.trim())) {
+    return /^alert$/i.test(command) ? `${ALERT_HELP}\n\n${alertList(alerts, cands)}` : alertList(alerts, cands);
+  }
+  if (/^unalert$/i.test(command)) {
+    if (/^(all|все|всё)$/i.test(rest.trim())) {
+      await env.REPORTS.put("market_alerts", "[]");
+      return "Все уведомления о цене убраны";
+    }
+    const n = Number(rest.trim());
+    if (!Number.isInteger(n) || n < 1 || n > alerts.length) return `Нет такого номера.\n\n${alertList(alerts, cands)}`;
+    alerts.splice(n - 1, 1);
+    await env.REPORTS.put("market_alerts", JSON.stringify(alerts));
+    return `Убрала.\n\n${alertList(alerts, cands)}`;
+  }
+  const m = rest.trim().match(/^(.+?)\s*(<=?|>=?|≤|≥|ниже|выше|до)\s*(\d+(?:[.,]\d+)?)\s*[¢%]?$/i);
+  if (!m) return ALERT_HELP;
+  const found = findCandidate(cands, m[1]);
+  if (!found.length) return `Не нашла кандидата «${m[1].trim()}». На рынке: ${[...cands.values()].filter(c => c.price >= PRICED).map(c => short(c.name)).join(", ")}`;
+  if (found.length > 1) return `«${m[1].trim()}» — это кто: ${found.map(([, c]) => short(c.name)).join(", ")}?`;
+  const [cid, c] = found[0];
+  const value = Number(m[3].replace(",", "."));
+  // «до 12» — в ту сторону, где порог от текущей цены
+  const op = /^(<|≤|ниже)/i.test(m[2]) ? "<" : /^(>|≥|выше)/i.test(m[2]) ? ">" : value < c.price * 100 ? "<" : ">";
+  const alert = { id: Date.now(), cid, name: short(c.name), op, cents: value };
+  if (reached(alert, c.price)) return `${short(c.name)}: «Да» уже сейчас ${cents(c.price)} — уведомление сработало бы сразу. Не ставлю.`;
+  alerts.push(alert);
+  await env.REPORTS.put("market_alerts", JSON.stringify(alerts));
+  return `Поставила: ${short(c.name)} ${op === "<" ? "≤" : "≥"} ${value}¢, сейчас ${cents(c.price)}. Проверяю каждые 2 минуты, сработает один раз.` +
+    `\n\n${alertList(alerts, cands)}`;
+}
+
 // POST /market — новости от сборки
 export async function marketNews(request, env, telegram) {
   const { items = [] } = await request.json();
@@ -302,8 +376,9 @@ export async function marketNews(request, env, telegram) {
 }
 
 // /poly — цены кандидатов и позиции игроков из списка
-export async function marketStatus() {
+export async function marketStatus(env) {
   const cands = await candidates();
+  const alerts = env ? (await env.REPORTS.get("market_alerts", "json")) || [] : [];
   const entries = Object.entries(WATCH);
   const rows = await serial(entries, async ([nick, w]) => {
     const { data = [] } = await api(`${DATA_API}/positions?user=${w}&event_id=${EVENT_ID}&limit=100`);
@@ -323,6 +398,7 @@ export async function marketStatus() {
     `<b><a href="${EVENT_URL}">Следующий премьер Сербии</a></b>`,
     table(cands, 10),
     held.length ? `<b>Позиции игроков из списка</b> (от $20)\n${held.join("\n")}` : failed ? "" : "Игроки из списка сейчас ничего не держат",
+    alerts.length ? esc(alertList(alerts, cands)) : "",
     failed ? `<i>Не загрузились позиции ${failed} из ${entries.length} игроков: Polymarket ограничил запросы, повторите /poly через минуту</i>` : "",
   ].filter(Boolean).join("\n\n");
 }
