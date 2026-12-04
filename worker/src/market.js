@@ -53,11 +53,16 @@ const NAMES = Object.fromEntries(Object.entries(WATCH).map(([nick, w]) => [w, ni
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // data-api отвечает 429, если спрашивать часто: адреса Cloudflare у него общие с чужими worker. 04.12 так пропали позиции в
-// /poly и сделки в cron — поэтому повтор с паузой, а запросы к data-api — по одному (serial)
+// /poly и сделки в cron — поэтому один повтор с паузой, а запросы к data-api — по одному (serial). Больше повторов нельзя:
+// на бесплатном тарифе за запуск — не больше 50 запросов наружу, а у cron их и так ~35.
+// 451 — Polymarket не пускает из страны, где Cloudflare запустил cron (место каждый раз своё, 04.12 так был примерно
+// каждый четвёртый запуск): дальше не спрашиваем, следующий запуск через 2 минуты догонит — сделки берём за LOOKBACK
+const BLOCKED = "451";
+
 async function api(url) {
   for (let attempt = 0; ; attempt++) {
     const response = await fetch(url, { headers: { "User-Agent": "vestomat-market" } });
-    if (response.status === 429 && attempt < 3) {
+    if (response.status === 429 && attempt < 1) {
       await sleep(1500 * (attempt + 1));
       continue;
     }
@@ -66,10 +71,14 @@ async function api(url) {
   }
 }
 
-// как Promise.allSettled, но по очереди и с паузой между запросами
+// как Promise.allSettled, но по очереди и с паузой между запросами; после 451 остальные не спрашиваем
 async function serial(items, fn) {
   const out = [];
   for (const [i, item] of items.entries()) {
+    if (out.some(r => r.reason?.message?.startsWith(BLOCKED))) {
+      out.push({ status: "rejected", reason: out.find(r => r.reason).reason });
+      continue;
+    }
     if (i) await sleep(250);
     try {
       out.push({ status: "fulfilled", value: await fn(item) });
@@ -233,8 +242,9 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
     messages.push([`👤 ${profile(wallets[i], NAMES[wallets[i]])} · ${usd(total)}`, ...summarize(trades, cands)].join("\n"));
   });
 
+  const blocked = errors.some(e => String(e).startsWith(BLOCKED));
   // крупные сделки (лента сделок события — только «тейкеры», но крупный вход почти всегда такой)
-  try {
+  if (!blocked) try {
     await sleep(250);
     const { data = [] } = await api(`${DATA_API}/trades?event_id=${EVENT_ID}&limit=200`);
     for (const t of data) {
@@ -250,7 +260,7 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
   // скачки цены у кандидатов, у которых «Да» стоит хоть сколько-то
   const priced = [...cands.entries()].filter(([, c]) => c.price >= PRICED && c.yes)
     .sort((a, b) => b[1].price - a[1].price).slice(0, MAX_PRICED);
-  const hours = await Promise.allSettled(priced.map(([, c]) => hour(c.yes, now)));
+  const hours = blocked ? [] : await Promise.allSettled(priced.map(([, c]) => hour(c.yes, now)));
   hours.forEach((r, i) => {
     if (r.status !== "fulfilled") return errors.push(r.reason?.message);
     const h = r.value;
@@ -271,7 +281,7 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
   if (changed) {
     await env.REPORTS.put("market", JSON.stringify({ seen: [...fresh, ...(state.seen || [])].slice(0, KEEP), jumps, known }));
   }
-  if (errors.length) console.log("market:", errors.join("; "));
+  if (errors.length) console.log("market:", blocked ? "451, Polymarket не пускает отсюда — пропуск" : [...new Set(errors)].join("; "));
   return { sent: messages.length, errors };
 }
 
