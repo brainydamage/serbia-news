@@ -42,6 +42,7 @@ NAMES = {
 # нет вовсе («Gašić o lobiranju»)
 SURNAMES = {
     "Jugoslav Gašić": (r"\bgaši[ćc]|\bгашић|\bгашич", r"bratislav|братислав"),
+    "Ilija Srdanović": (r"\bsrdanovi|\bсрданови", r"(?!)"),  # фамилия редкая, тёзок нет
 }
 NAME_RES = {name: re.compile(rx, re.IGNORECASE) for name, rx in NAMES.items()}
 SURNAME_RES = {name: (re.compile(rx, re.IGNORECASE), re.compile(ex, re.IGNORECASE)) for name, (rx, ex) in SURNAMES.items()}
