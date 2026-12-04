@@ -1,0 +1,283 @@
+// Монитор рынка Polymarket «Следующий премьер Сербии» (личный, к сайту не относится): все кандидаты события.
+// Каждые 2 минуты (cron в wrangler.toml → scheduled) присылает в Telegram:
+//   👤 сделки опытных игроков (WATCH: кошельки с лучшим результатом на сербских рынках, отбор 03.12.2026) по любому
+//      кандидату, «Да» и «Нет», покупки и продажи; меньше MIN_WATCH_USD за раз — нет;
+//   💰 крупные сделки кого угодно — от BIG_USD;
+//   📈 / 📉 цена «Да» кандидата сдвинулась за час на JUMP (дешёвые, до 10¢, — ещё и вдвое, но не меньше чем на JUMP_CHEAP);
+//      по каждому кандидату не чаще раза в JUMP_COOLDOWN;
+//   🆕 на рынке появился новый кандидат (Polymarket переименовал заготовку «Person X» — так 26.10 появился Саичич).
+// POST /market {items: [{url, source, title, ru, date}]} — от сборки (build.py, market_news): свежие новости о выборе
+//   премьера и кандидатах, с ценами лидеров.
+// Бот: «/poly» — цены кандидатов и что держат игроки из списка; «/poly_here» в любом чате с ботом — слать монитор туда.
+// Куда: MARKET_CHAT_ID, без него — чат, где сказали «/poly_here» (KV "market_chat"); пока такого нет, монитор молчит, только
+// запоминает увиденное — чат жалоб не засоряем. Состояние — KV "market": какие сделки уже прислали, когда
+// была последняя тревога о цене каждого кандидата, известные кандидаты. Пишем в KV, только когда есть что прислать:
+// лимит записей KV общий с остальным worker.
+
+const EVENT_ID = "655483";
+const EVENT_URL = "https://polymarket.com/event/next-prime-minister-of-serbia-20260629223938642";
+const GAMMA_API = "https://gamma-api.polymarket.com";
+const DATA_API = "https://data-api.polymarket.com/v2";
+const CLOB_API = "https://clob.polymarket.com";
+
+// ник → кошелёк. Почему они — справа (результат на сербских политических рынках на 03.12.2026)
+export const WATCH = {
+  X1234567: "0x23483ad0a5dac45f24915f7a4351c8c2650bc794", // 561 сделка с апреля, плюс на 6 событиях из 10
+  "0x5ar": "0x5f9ce1a75bf6406ba464f831b9e38fe98ce4f2bd", // ночь выборов 25.10 (+$24k за 2,5 часа), Саичич
+  Gohst: "0x2d4bf8f846bf68f43b9157bf30810d334ac6ca7a", // «Нет» Вучичу-премьеру по 19¢ (+$27k), «Нет» Шошкичу по 39¢
+  "0xc47c": "0xc47c9c4c0fa94798e28acaa752d337880f93fa04", // «Нет» Вучичу-премьеру по 43¢
+  Dekii: "0x9924be9003ff836e1b2372a327671f5d6d1c86d3", // 481 сделка, плюс на 3 событиях из 3; дешёвые «Да» на малоизвестных
+  ZT2b: "0xbc3c2a3d080988c00041d68a70eaa098c48e33e6", // 343 сделки по Сербии; «Да» Шошкичу по 11¢
+  mamboNB5: "0x1c00ba291e7f9c2a229b8b8bdf717dbfdb5e7af4", // плюс на 4 событиях из 4
+  QubiBg: "0x9b43f18a489080d170fd17d9dbd5e8c8ab64a7cb", // +$20k, 138 сделок
+  "drugi.mlaz": "0x9c4c9eec3e58002b3f4f449f3a00c0e845719173", // +$19k, плюс на 3 событиях из 4
+  Maki777: "0xf84f76dffa64a443452bee55d2399b45e1895c5c", // +$30k, плюс на 4 событиях из 6
+  "88888x88888": "0x640b954ebc87c7b68749c763d8f611c3421554b5", // +$307k на Сербии: «Студенческая листа», «Нет» Вучичу-премьеру
+  izcikagamoji: "0xa8e32b4e1a98defbf1c562ae0ac1e12a105aade8", // +$87k: «Нет» Вучичу-премьеру и «Объединённой Сербии»
+  rangic: "0x9c8219755968955b0518d52cfe5d4380a772a6c1", // самый крупный держатель «Да» Шошкичу (14k долей по 39¢)
+};
+
+const MIN_WATCH_USD = 20;
+const BIG_USD = 1000;
+const JUMP = 0.05;
+const JUMP_CHEAP = 0.02;
+const JUMP_COOLDOWN = 30 * 60;
+const PRICED = 0.02; // за ценой следим у кандидатов от стольких; остальные — копеечные лотерейные билеты
+const MAX_PRICED = 12; // и не больше стольких: запросов к истории цен — по одному на кандидата
+const LOOKBACK = 20 * 60; // сделки за столько секунд назад: cron бывает с опозданием, а сделка появляется в API не сразу
+const KEEP = 300;
+const MAX_MESSAGES = 8; // сколько последних сделок помним, чтобы не прислать дважды
+
+const NAMES = Object.fromEntries(Object.entries(WATCH).map(([nick, w]) => [w, nick]));
+
+async function api(url) {
+  const response = await fetch(url, { headers: { "User-Agent": "vestomat-market" } });
+  if (!response.ok) throw new Error(`${response.status} ${url.split("?")[0]}`);
+  return response.json();
+}
+
+export async function marketChat(env) {
+  return env.MARKET_CHAT_ID || (await env.REPORTS.get("market_chat")) || "";
+}
+
+// «/poly_here»: монитор — в этот чат. Сказать может только участник чата жалоб (или он сам, если чат жалоб — личка с ботом):
+// иначе любой, кто добавит бота к себе, увёл бы уведомления
+export async function bindChat(env, telegram, message) {
+  const user = String(message.from?.id || "");
+  let allowed = user && user === String(env.TELEGRAM_CHAT_ID);
+  if (!allowed && user) {
+    const member = await telegram(env, "getChatMember", { chat_id: env.TELEGRAM_CHAT_ID, user_id: Number(user) });
+    allowed = ["creator", "administrator", "member"].includes(member?.status);
+  }
+  const reply = text => telegram(env, "sendMessage", { chat_id: message.chat.id, text, reply_parameters: { message_id: message.message_id } });
+  if (!allowed) return reply("Нет доступа");
+  await env.REPORTS.put("market_chat", String(message.chat.id));
+  return reply("Монитор Polymarket «Следующий премьер Сербии» теперь пишет сюда. /poly — цены и позиции игроков.");
+}
+
+async function send(env, telegram, text) {
+  const chat = await marketChat(env);
+  if (!chat) return null;
+  return telegram(env, "sendMessage", { chat_id: chat, text: text.slice(0, 4000), parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+}
+
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const cents = p => `${(p * 100).toFixed(1).replace(/\.0$/, "")}¢`;
+const usd = x => `$${Math.round(x).toLocaleString("en-US")}`;
+const profile = (w, nick) => `<a href="https://polymarket.com/profile/${w}">${esc(nick)}</a>`;
+
+// кандидаты события: conditionId → {name, slug, yes (токен «Да»), price, day (изменение за сутки)}. Заготовки «Person X» и
+// рынки без единой сделки («Other» по 50¢) — не кандидаты
+export async function candidates() {
+  const event = await api(`${GAMMA_API}/events/${EVENT_ID}`);
+  const out = new Map();
+  for (const m of event.markets || []) {
+    const name = m.groupItemTitle || m.question;
+    if (/^Person [A-Z]+$/.test(name) || m.closed || !Number(m.volume)) continue;
+    const price = Number(JSON.parse(m.outcomePrices || "[0]")[0]);
+    out.set(m.conditionId, { name, slug: m.slug, yes: JSON.parse(m.clobTokenIds || "[]")[0], price, day: Number(m.oneDayPriceChange || 0) });
+  }
+  return out;
+}
+
+// цена «Да» сейчас, час назад, мин и макс за час (история с шагом в минуту)
+async function hour(token, now) {
+  const { history = [] } = await api(`${CLOB_API}/prices-history?market=${token}&startTs=${now - 3900}&fidelity=1`);
+  if (!history.length) return null;
+  const hourAgo = history.find(h => h.t >= now - 3600) || history[0];
+  const ps = history.map(h => h.p);
+  return { now: history[history.length - 1].p, hourAgo: hourAgo.p, min: Math.min(...ps), max: Math.max(...ps) };
+}
+
+function jumped(h) {
+  const d = Math.abs(h.now - h.hourAgo);
+  if (d >= JUMP) return true;
+  const lo = Math.min(h.now, h.hourAgo), hi = Math.max(h.now, h.hourAgo);
+  return h.hourAgo < 0.1 && d >= JUMP_CHEAP && hi >= 2 * Math.max(lo, 0.005);
+}
+
+const outcomeRu = t => (t.outcome || (t.outcome_index === 0 ? "Yes" : "No")) === "Yes" ? "ДА" : "НЕТ";
+
+// сделка → строка: «купил НЕТ · Dejan Šoškić — 1 200 долей по 73¢ ($876)»
+function tradeLine(t, name) {
+  const side = t.side === "BUY" ? "купил" : "продал";
+  const usdc = t.usdc_size ?? t.size * t.price;
+  return `${side} <b>${outcomeRu(t)}</b> · ${esc(name)} — ${Math.round(t.size).toLocaleString("ru-RU")} долей по ${cents(t.price)} (${usd(usdc)})`;
+}
+
+// заявка исполняется частями — их складываем: «купил НЕТ · Dejan Šoškić — 9 800 долей, в среднем 86¢ ($8,431), 23 части, 84–88¢»
+function summarize(trades, cands) {
+  const groups = new Map();
+  for (const t of [...trades].sort((a, b) => a.timestamp - b.timestamp)) {
+    const key = `${t.condition_id}:${t.side}:${t.outcome}`;
+    groups.set(key, [...(groups.get(key) || []), t]);
+  }
+  return [...groups.values()].map(g => {
+    const name = cands.get(g[0].condition_id)?.name || g[0].title || "?";
+    if (g.length === 1) return tradeLine(g[0], name);
+    const size = g.reduce((s, t) => s + t.size, 0);
+    const usdc = g.reduce((s, t) => s + (t.usdc_size ?? t.size * t.price), 0);
+    const prices = g.map(t => t.price);
+    const lo = Math.min(...prices), hi = Math.max(...prices);
+    const range = Math.round(lo * 1000) === Math.round(hi * 1000) ? "" : `, ${cents(lo)}–${cents(hi)}`;
+    return tradeLine({ ...g[0], size, price: usdc / size, usdc_size: usdc }, name).replace(" по ", ", в среднем ") +
+      `, ${g.length} ${g.length < 5 ? "части" : "частей"}${range}`;
+  });
+}
+
+// «Сейчас «Да»: Dejan Šoškić 27¢, Jugoslav Gašić 15¢» — по кандидатам из сделок
+function pricesNow(cands, ids) {
+  const parts = [...new Set(ids)].map(id => cands.get(id)).filter(Boolean).map(c => `${esc(c.name)} ${cents(c.price)}`);
+  return parts.length ? `Сейчас «Да»: ${parts.join(", ")}` : "";
+}
+
+function leaders(cands, n = 6) {
+  return [...cands.values()].sort((a, b) => b.price - a.price).slice(0, n)
+    .map(c => `${esc(c.name)} <b>${cents(c.price)}</b>${Math.abs(c.day) >= 0.005 ? ` (${c.day > 0 ? "+" : "−"}${cents(Math.abs(c.day))} за сутки)` : ""}`);
+}
+
+const tradeKey = t => `${t.transaction_hash}:${t.proxy_wallet}:${t.token_id}:${t.size}`;
+
+export async function marketTick(env, telegram, now = Math.floor(Date.now() / 1000)) {
+  const state = (await env.REPORTS.get("market", "json")) || {};
+  const seen = new Set(state.seen || []);
+  const jumps = { ...(state.jumps || {}) };
+  const since = now - (Number(env.MARKET_LOOKBACK) || LOOKBACK); // MARKET_LOOKBACK — только для проверки
+  const fresh = [];
+  const errors = [];
+  const messages = [];
+
+  const cands = await candidates();
+
+  // новые кандидаты: в первый раз только запоминаем список
+  const names = [...cands.values()].map(c => c.name);
+  let known = state.known || names;
+  if (state.known) {
+    for (const c of cands.values()) {
+      if (!known.includes(c.name)) {
+        messages.push(`🆕 На рынке новый кандидат: <b>${esc(c.name)}</b>, «Да» ${cents(c.price)}\n<a href="${EVENT_URL}/${c.slug}">Рынок</a>`);
+      }
+    }
+    known = [...new Set([...known, ...names])];
+  }
+
+  // сделки игроков из списка (activity — со сделками по лимитным заявкам, которых нет в ленте сделок рынка)
+  const wallets = Object.values(WATCH);
+  const results = await Promise.allSettled(wallets.map(w => api(`${DATA_API}/activity?user=${w}&event_id=${EVENT_ID}&limit=100`)));
+  results.forEach((r, i) => {
+    if (r.status !== "fulfilled") return errors.push(r.reason?.message);
+    const trades = (r.value.data || []).filter(t => t.type === "TRADE" && t.timestamp >= since && !seen.has(tradeKey(t)));
+    if (!trades.length) return;
+    fresh.push(...trades.map(tradeKey));
+    const total = trades.reduce((s, t) => s + (t.usdc_size ?? 0), 0);
+    if (total < MIN_WATCH_USD) return;
+    messages.push([
+      `👤 ${profile(wallets[i], NAMES[wallets[i]])} — ${usd(total)}`,
+      ...summarize(trades, cands).map(line => `• ${line}`),
+      pricesNow(cands, trades.map(t => t.condition_id)),
+    ].filter(Boolean).join("\n"));
+  });
+
+  // крупные сделки (лента сделок события — только «тейкеры», но крупный вход почти всегда такой)
+  try {
+    const { data = [] } = await api(`${DATA_API}/trades?event_id=${EVENT_ID}&limit=200`);
+    for (const t of data) {
+      if (t.timestamp < since || seen.has(tradeKey(t)) || NAMES[t.proxy_wallet] || t.size * t.price < BIG_USD) continue;
+      fresh.push(tradeKey(t));
+      const nick = t.name && !t.name.startsWith("0x") ? t.name : t.pseudonym || t.proxy_wallet.slice(0, 10);
+      const name = cands.get(t.condition_id)?.name || t.title;
+      messages.push(`💰 Крупная сделка: ${profile(t.proxy_wallet, nick)} ${tradeLine(t, name)}\n${pricesNow(cands, [t.condition_id])}`);
+    }
+  } catch (error) {
+    errors.push(error.message);
+  }
+
+  // скачки цены у кандидатов, у которых «Да» стоит хоть сколько-то
+  const priced = [...cands.entries()].filter(([, c]) => c.price >= PRICED && c.yes)
+    .sort((a, b) => b[1].price - a[1].price).slice(0, MAX_PRICED);
+  const hours = await Promise.allSettled(priced.map(([, c]) => hour(c.yes, now)));
+  hours.forEach((r, i) => {
+    if (r.status !== "fulfilled") return errors.push(r.reason?.message);
+    const h = r.value;
+    const [id, c] = priced[i];
+    if (!h || !jumped(h) || now - (jumps[id] || 0) < JUMP_COOLDOWN) return;
+    jumps[id] = now;
+    messages.push(`${h.now > h.hourAgo ? "📈" : "📉"} ${esc(c.name)} «Да»: ${cents(h.hourAgo)} → <b>${cents(h.now)}</b> за час` +
+      ` (мин ${cents(h.min)}, макс ${cents(h.max)})\n<a href="${EVENT_URL}/${c.slug}">Рынок</a>`);
+  });
+
+  // у worker ограничено число запросов за запуск — больше MAX_MESSAGES сообщений не шлём, остальное одной строкой
+  const extra = messages.length > MAX_MESSAGES ? messages.splice(MAX_MESSAGES - 1) : [];
+  if (extra.length) messages.push(`…и ещё ${extra.length} — не влезло, смотри <a href="${EVENT_URL}">рынок</a>`);
+  for (const text of messages) await send(env, telegram, text);
+  for (const [id, at] of Object.entries(jumps)) if (now - at > 86400) delete jumps[id];
+  const changed = fresh.length || !state.known || JSON.stringify(jumps) !== JSON.stringify(state.jumps || {}) ||
+    known.length !== state.known.length;
+  if (changed) {
+    await env.REPORTS.put("market", JSON.stringify({ seen: [...fresh, ...(state.seen || [])].slice(0, KEEP), jumps, known }));
+  }
+  if (errors.length) console.log("market:", errors.join("; "));
+  return { sent: messages.length, errors };
+}
+
+// POST /market — новости от сборки
+export async function marketNews(request, env, telegram) {
+  const { items = [] } = await request.json();
+  if (!items.length) return { sent: 0 };
+  let top = [];
+  try {
+    top = leaders(await candidates(), 4);
+  } catch (error) {
+    console.log("market news prices:", error.message);
+  }
+  const lines = items.slice(0, 10).map(i => {
+    const title = i.ru ? `${esc(i.ru)}\n   <i>${esc(i.title)}</i>` : esc(i.title);
+    return `• <a href="${esc(i.url)}">${esc(i.source)}</a>: ${title}`;
+  });
+  await send(env, telegram, [`📰 Новости о выборе премьера`, ...lines, top.length ? `Сейчас «Да»: ${top.join(", ")}` : ""]
+    .filter(Boolean).join("\n"));
+  return { sent: items.length };
+}
+
+// /poly — цены кандидатов и позиции игроков из списка
+export async function marketStatus() {
+  const cands = await candidates();
+  const rows = await Promise.allSettled(Object.entries(WATCH).map(async ([nick, w]) => {
+    const { data = [] } = await api(`${DATA_API}/positions?user=${w}&event_id=${EVENT_ID}&limit=100`);
+    const held = data.filter(x => (x.current_value || 0) >= 20).sort((a, b) => b.current_value - a.current_value);
+    if (!held.length) return null;
+    return `${profile(w, nick)}: ` + held.slice(0, 4).map(x => {
+      const pnl = x.total_pnl ?? x.unrealized_pnl ?? 0;
+      return `${x.outcome === "Yes" ? "ДА" : "НЕТ"} ${esc(cands.get(x.condition_id)?.name || x.group_item_title || "?")} ` +
+        `${usd(x.current_value)} (вход ${cents(x.avg_price)}, ${pnl >= 0 ? "+" : "−"}${usd(Math.abs(pnl))})`;
+    }).join("; ");
+  }));
+  const held = rows.flatMap(r => r.status === "fulfilled" && r.value ? [r.value] : []);
+  return [
+    `<a href="${EVENT_URL}">Следующий премьер Сербии</a>, «Да»:`,
+    ...leaders(cands, 10).map(l => `• ${l}`),
+    "",
+    held.length ? "Держат из списка (от $20):" : "Из списка сейчас никто ничего не держит",
+    ...held.map(l => `• ${l}`),
+  ].join("\n");
+}

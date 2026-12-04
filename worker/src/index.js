@@ -14,6 +14,7 @@
 // POST /build {state: down|up, streak, url, step} — от workflow (build.yml): три сборки подряд упали («🚨 Сборки не проходят») —
 //   пишем один раз; первая удачная после — отвечаем на то сообщение «✅ Сборки снова проходят». Id сообщения — KV "build".
 //   Бот: «/silent» — кто сейчас в списке молчащих и не открывающихся (то, что лежит в KV "feeds").
+// POST /market {items} и cron каждые 2 минуты — личный монитор Polymarket «Следующий премьер Сербии», см. market.js. Бот: «/poly», «/poly_here».
 // POST /daily {day, rich, text, again, draft} — от сборки (daily.py): сводка за сутки в канал DAILY_CHAT_ID (@vestomat_daily; бот —
 //   админ канала с правом публикации). rich — rich message (sendRichMessage), text — простой HTML на случай, если rich не
 //   прошёл. Пока DAILY_CHAT_ID не задан — черновиком в чат жалоб. Одну сводку на день и чат отправляем один раз:
@@ -45,6 +46,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import COSTS_PAGE from "./costs.html";
+import { marketTick, marketNews, marketStatus, marketChat, bindChat } from "./market.js";
 
 const ORIGINS = ["https://vestomat.rs", "http://localhost:8765"];
 const DATA_URL = "https://vestomat.rs/data.json";
@@ -157,7 +159,16 @@ export default {
       return json({ feedback: live.items.filter(i => i.verdict) });
     }
     if (pathname === "/live" && request.method === "POST") return livePost(request, env);
+    if (pathname === "/market" && request.method === "POST") {
+      if (!authorized(request, env.REPORTS_TOKEN)) return json({ error: "unauthorized" }, 401);
+      return json(await marketNews(request, env, telegram));
+    }
     return json({ error: "not found" }, 404);
+  },
+
+  // монитор Polymarket «Следующий премьер Сербии» (market.js): cron в wrangler.toml
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(marketTick(env, telegram).catch(error => console.log("market tick:", error.message)));
   },
 };
 
@@ -752,12 +763,31 @@ async function telegramUpdate(request, env) {
     return json({ ok: true });
   }
   const message = update.message;
-  if (!message?.text || String(message.chat?.id) !== String(env.TELEGRAM_CHAT_ID)) return json({ ok: true });
+  if (!message?.text) return json({ ok: true });
+  // личный монитор Polymarket (market.js): «/poly_here» — из любого чата, «/poly» — ещё и из чата монитора
+  if (/^\/poly_here(@\w+)?$/i.test(message.text.trim())) {
+    await bindChat(env, telegram, message);
+    return json({ ok: true });
+  }
+  const here = String(message.chat?.id);
+  const pollChat = /^\/poly(@\w+)?$/i.test(message.text.trim()) && here === String(await marketChat(env));
+  if (here !== String(env.TELEGRAM_CHAT_ID) && !pollChat) return json({ ok: true });
   const reply = text => telegram(env, "sendMessage", { text, reply_parameters: { message_id: message.message_id } });
   if (message.reply_to_message && await liveReason(env, message)) return json({ ok: true });
 
   if (/^\/silent(@\w+)?$/i.test(message.text.trim())) {
     await reply(await feedsList(env));
+    return json({ ok: true });
+  }
+  if (/^\/poly(@\w+)?$/i.test(message.text.trim())) {
+    let text;
+    try {
+      text = await marketStatus();
+    } catch (error) {
+      text = `Polymarket не ответил: ${error.message}`;
+    }
+    await telegram(env, "sendMessage", { chat_id: message.chat.id, text: text.slice(0, 4000), parse_mode: "HTML",
+      link_preview_options: { is_disabled: true }, reply_parameters: { message_id: message.message_id } });
     return json({ ok: true });
   }
 

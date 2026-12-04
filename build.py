@@ -1050,7 +1050,11 @@ def main() -> int:
 
     attach_translations(results)
     fresh = {r["feed"] for r in results if not r["error"] and r["feed"] not in skip}
+    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
     archive = update_archive(results, fresh)
+    # личный монитор Polymarket по Шошкичу (worker/src/market.js): новые новости о нём и о выборе премьера — в Telegram
+    import market_news
+    market_news.send(archive, started)
     print(f"Архив новостей: {len(archive)} за {ARCHIVE_DAYS} дн.", file=sys.stderr)
     track_days(results, previous, archive)
     for r in results:

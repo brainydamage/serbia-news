@@ -7,6 +7,7 @@
 # GITHUB_TOKEN — fine-grained токен GitHub (только serbia-news, Contents: Read and write): им бот коммитит glossary.json.
 # ANTHROPIC_API_KEY — ключ API Anthropic: суть одной фразой (POST /essence, Haiku). Зависимость @anthropic-ai/sdk —
 # перед выкаткой один раз `npm install` в этой папке.
+# MARKET_CHAT_ID — куда монитор Polymarket (market.js) шлёт сделки и новости о выборе премьера; без него — в чат жалоб.
 # GITHUB_API, TELEGRAM_API, ANTHROPIC_API — только для локальной проверки с заглушками, в бою не задаются.
 name = "vestomat-reports"
 main = "src/index.js"
@@ -15,3 +16,7 @@ compatibility_date = "2026-10-01"
 [[kv_namespaces]]
 binding = "REPORTS"
 id = "70b68a9d0dcd4a6fa758ff1e81aeba71"
+
+# монитор Polymarket «Следующий премьер Сербии» (market.js)
+[triggers]
+crons = ["*/2 * * * *"]
