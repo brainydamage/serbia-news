@@ -1,8 +1,8 @@
 """Новости для личного монитора Polymarket «Следующий премьер Сербии» (worker/src/market.js, к сайту не относится).
 
 Каждая сборка берёт из архива новости, впервые увиденные в этой сборке, отбирает те, что о выборе премьера (мандатара)
-или о кандидатах с рынка в связи с правительством, и шлёт их в worker (POST /market): тот присылает их в Telegram вместе
-с ценами лидеров. Ошибка здесь сборку не роняет.
+или упоминают кандидатов с рынка, и шлёт их в worker (POST /market) с пометками: какие кандидаты (mentions) и о выборе ли
+премьера (selection). Worker присылает в Telegram новости о выборе и все упоминания отмеченных кандидатов (/focus). Ошибка здесь сборку не роняет.
 """
 
 import re
@@ -20,24 +20,31 @@ SELECTION = re.compile(
     r"|vetir|ветир",
     re.IGNORECASE,
 )
-# кандидаты с рынка (на 03.12.2026; новый появится — дописать): латиницей, сербской кириллицей и как в русском переводе.
-# Распространённые фамилии — только с именем: Bratislav Gašić из СНС — не наш Jugoslav Gašić
-CANDIDATES = re.compile(
-    r"šoški|soskic|шошки"
-    r"|jugoslav\w*\s+gaši|југослав\w*\s+гаши|югослав\w*\s+гашич"
-    r"|sanj\w*\s+fric|сањ\w*\s+фриц|сан\w*\s+фриц"
-    r"|brank\w*\s+milutinovi|бранк\w*\s+милутинови"
-    r"|ilij\w*\s+srdanovi|илиј\w*\s+срданови|или\w*\s+срданович"
-    r"|ivank\w*\s+popovi|иванк\w*\s+попови"
-    r"|spasojevi\w*\s+brki|спасојеви\w*\s+брки|спасоевич\w*\s+бркич"
-    r"|baucal|бауцал"
-    r"|miloš\w*\s+pavlovi|милош\w*\s+павлови"
-    r"|vasiljevi\w*\s+blagojevi|васиљеви\w*\s+благојеви|василевич\w*\s+благоевич"
-    r"|el\s+sarag|ел\s+сараг|эль\s+сараг"
-    r"|jov\w*\s+baki|јов\w*\s+баки|йов\w*\s+бакич"
-    r"|aleksandr\w*\s+štimac|александр\w*\s+штимац",
-    re.IGNORECASE,
-)
+# кандидаты с рынка (на 03.12.2026; новый появится — дописать): имя как на Polymarket → как найти его в тексте: латиницей,
+# сербской кириллицей и как в русском переводе. Распространённые фамилии — только с именем: Bratislav Gašić из СНС — не наш
+# Jugoslav Gašić
+NAMES = {
+    "Dejan Šoškić": r"šoški|soskic|шошки",
+    "Jugoslav Gašić": r"jugoslav\w*\s+gaši|југослав\w*\s+гаши|югослав\w*\s+гашич",
+    "Sanja Fric": r"sanj\w*\s+fric|сањ\w*\s+фриц|сан\w*\s+фриц",
+    "Branko Milutinović": r"brank\w*\s+milutinovi|бранк\w*\s+милутинови",
+    "Ilija Srdanović": r"ilij\w*\s+srdanovi|илиј\w*\s+срданови|или\w*\s+срданович",
+    "Ivanka Popović": r"ivank\w*\s+popovi|иванк\w*\s+попови",
+    "Vesna Spasojević Brkić": r"spasojevi\w*\s+brki|спасојеви\w*\s+брки|спасоевич\w*\s+бркич",
+    "Aleksandar Baucal": r"baucal|бауцал",
+    "Miloš Pavlović (former dean of FDU)": r"miloš\w*\s+pavlovi|милош\w*\s+павлови",
+    "Milica Vasiljević Blagojević": r"vasiljevi\w*\s+blagojevi|васиљеви\w*\s+благојеви|василевич\w*\s+благоевич",
+    "Sarah El Sarag": r"el\s+sarag|ел\s+сараг|эль\s+сараг",
+    "Jovo Bakić": r"jov\w*\s+baki|јов\w*\s+баки|йов\w*\s+бакич",
+    "Aleksandra Štimac": r"aleksandr\w*\s+štimac|александр\w*\s+штимац",
+}
+# фамилия без имени — тоже он, если в тексте нет тёзки: в статье имя часто только в первом упоминании, а в заголовке его
+# нет вовсе («Gašić o lobiranju»)
+SURNAMES = {
+    "Jugoslav Gašić": (r"\bgaši[ćc]|\bгашић|\bгашич", r"bratislav|братислав"),
+}
+NAME_RES = {name: re.compile(rx, re.IGNORECASE) for name, rx in NAMES.items()}
+SURNAME_RES = {name: (re.compile(rx, re.IGNORECASE), re.compile(ex, re.IGNORECASE)) for name, (rx, ex) in SURNAMES.items()}
 # кандидат — в связи с правительством: премьер, мандатар, правительство, министр. «Кандидат» сюда не входит: Фриц и Бакич
 # каждый день говорят о кандидате в президенты. Шошкич — фаворит рынка, о нём — всё
 GOVERNMENT = re.compile(r"premijer|mandatar|\bvlad[aeiu]\b|ministar|премијер|премьер|мандатар|\bвлад[аеиу]\b|правительств|министр",
@@ -49,13 +56,25 @@ ELSEWHERE = re.compile(
     r"republik\w*\s+srpsk|република\s+српск|республик\w*\s+сербск|dodik|додик|crn\w*\s+gor|црн\w*\s+гор|черногор"
     r"|španij|шпаниј|испани|hrvatsk|хрватск|хорвати|bih\b|бих\b|izrael|израел|израил|likud|ликуд|ajzenkot|ајзенкот",
     re.IGNORECASE)
-LIMIT = 10  # за сборку — не больше стольких: остальное уже видно по ним
+LIMIT = 20  # за сборку — не больше стольких: остальное уже видно по ним
 
 
-def matches(entry: dict) -> bool:
+def text_of(entry: dict) -> str:
     ru = entry.get("ru") or {}
-    text = " ".join([entry.get("title", ""), entry.get("summary", ""), ru.get("title", ""), ru.get("summary", "")])
-    if SOSKIC.search(text) or (CANDIDATES.search(text) and GOVERNMENT.search(text)):
+    return " ".join([entry.get("title", ""), entry.get("summary", ""), ru.get("title", ""), ru.get("summary", "")])
+
+
+def mentions(text: str) -> list[str]:
+    """Кандидаты с рынка, о которых новость (имена как на Polymarket)."""
+    found = [name for name, rx in NAME_RES.items() if rx.search(text)]
+    found += [name for name, (rx, ex) in SURNAME_RES.items() if name not in found and rx.search(text) and not ex.search(text)]
+    return found
+
+
+def selection(text: str, names: list[str]) -> bool:
+    """Новость о выборе премьера — её шлём всегда; остальные упоминания кандидатов worker шлёт, только если кандидат
+    отмечен (/focus)."""
+    if SOSKIC.search(text) or (names and GOVERNMENT.search(text)):
         return True
     return bool(SELECTION.search(text)) and not ELSEWHERE.search(text)
 
@@ -63,15 +82,22 @@ def matches(entry: dict) -> bool:
 def send(archive: dict, since: str) -> None:
     """since — время начала сборки (UTC, ISO): новыми считаем новости, у которых seen не раньше."""
     try:
-        fresh = [(url, a) for url, a in archive.items() if a.get("seen", "") >= since and matches(a)]
+        fresh = []
+        for url, a in archive.items():
+            if a.get("seen", "") < since:
+                continue
+            text = text_of(a)
+            names = mentions(text)
+            if names or selection(text, names):
+                fresh.append((url, a, names, selection(text, names)))
         if not fresh:
             return
         fresh.sort(key=lambda x: x[1].get("date") or x[1]["seen"])
         items = [{
             "url": url, "source": a.get("source", ""), "title": a.get("title", ""),
-            "ru": (a.get("ru") or {}).get("title", ""), "date": a.get("date"),
-        } for url, a in fresh[-LIMIT:]]
-        print(f"Монитор Polymarket: {len(items)} новостей о выборе премьера", file=sys.stderr)
+            "ru": (a.get("ru") or {}).get("title", ""), "date": a.get("date"), "mentions": names, "selection": sel,
+        } for url, a, names, sel in fresh[-LIMIT:]]
+        print(f"Монитор Polymarket: {len(items)} новостей о выборе премьера и кандидатах", file=sys.stderr)
         reports_api({"items": items}, "market")
     except Exception:  # noqa: BLE001 — личный монитор, сайт важнее
         traceback.print_exc()

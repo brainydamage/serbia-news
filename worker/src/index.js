@@ -14,7 +14,7 @@
 // POST /build {state: down|up, streak, url, step} — от workflow (build.yml): три сборки подряд упали («🚨 Сборки не проходят») —
 //   пишем один раз; первая удачная после — отвечаем на то сообщение «✅ Сборки снова проходят». Id сообщения — KV "build".
 //   Бот: «/silent» — кто сейчас в списке молчащих и не открывающихся (то, что лежит в KV "feeds").
-// POST /market {items} и cron каждые 2 минуты — личный монитор Polymarket «Следующий премьер Сербии», см. market.js. Бот: «/poly», «/poly_here», «/alert».
+// POST /market {items} и cron каждые 2 минуты — личный монитор Polymarket «Следующий премьер Сербии», см. market.js. Бот: «/poly», «/poly_here», «/alert», «/focus».
 // POST /daily {day, rich, text, again, draft} — от сборки (daily.py): сводка за сутки в канал DAILY_CHAT_ID (@vestomat_daily; бот —
 //   админ канала с правом публикации). rich — rich message (sendRichMessage), text — простой HTML на случай, если rich не
 //   прошёл. Пока DAILY_CHAT_ID не задан — черновиком в чат жалоб. Одну сводку на день и чат отправляем один раз:
@@ -770,7 +770,7 @@ async function telegramUpdate(request, env) {
     return json({ ok: true });
   }
   const here = String(message.chat?.id);
-  const marketCommand = /^\/(poly|alerts?|unalert)(@\w+)?(\s|$)/i.test(message.text.trim());
+  const marketCommand = /^\/(poly|alerts?|unalert|focus|unfocus)(@\w+)?(\s|$)/i.test(message.text.trim());
   const pollChat = marketCommand && here === String(await marketChat(env));
   if (here !== String(env.TELEGRAM_CHAT_ID) && !pollChat) return json({ ok: true });
   const reply = text => telegram(env, "sendMessage", { text, reply_parameters: { message_id: message.message_id } });
