@@ -1347,15 +1347,18 @@ def name_slugs(state: dict, vectors: dict, ask) -> int:
 SR_SPECTRUM = ["independent", "mainstream", "state", "progov"]
 SR_FIRST = 5  # сколько свежих новостей сюжета видно на главной; все — на странице сюжета
 # 03.12: пять самых свежих часто были перепечатками одного лагеря (Informer, Pink, Srbija Danas за 15 минут), так что
-# на главной — по одной свежей от каждой стороны, а не просто пять последних. Сторона, что молчит дольше окна, места
-# не берёт: её трёхдневная новость над сегодняшней сбивала бы с толку, а молчание и так видно в «Писали»
-SR_FIRST_WINDOW = timedelta(hours=36)
+# на главной — по одной свежей от каждой стороны, а не просто пять последних. Окно сперва было 36 часов, и 05.12 в
+# «Сбор подписей за Зорану Михайлович» государственные и близкие к SNS (писали 3-го) выпали, а места заняли четыре синие
+# перепечатки одного заявления. Новость двухдневной давности с датой рядом — тоже сведения: кто о новом повороте молчит.
+# Окно — неделя, чтобы в долгой теме не всплывало совсем старое; в доборе — не больше SR_FIRST_PER_CAMP от стороны
+SR_FIRST_WINDOW = timedelta(days=7)
+SR_FIRST_PER_CAMP = 2
 
 
 def diverse_preview(news: list, section_of, source_of, when_of, core: list, n: int = SR_FIRST) -> list:
     """n новостей для карточки темы из news (свежие сверху): сначала самая свежая от каждой основной стороны (core),
     потом от остальных разделов (региональные, иностранные…) — внутри — кто писал позже, первыми; затем свежие от ещё
-    не показанных изданий; затем что осталось.
+    не показанных изданий (не больше SR_FIRST_PER_CAMP от стороны); затем что осталось.
     Берутся только новости не старше SR_FIRST_WINDOW от самой свежей; если их меньше n — просто самые свежие.
     Порядок показа — по времени, свежие сверху."""
     if len(news) <= n:
@@ -1371,13 +1374,22 @@ def diverse_preview(news: list, section_of, source_of, when_of, core: list, n: i
                 picked.append(u)
                 camps.add(section_of(u))
                 outlets.add(source_of(u))
-    for u in recent:  # добор — издания, которых ещё нет
-        if len(picked) < n and u not in picked and source_of(u) not in outlets:
-            picked.append(u)
-            outlets.add(source_of(u))
+    per_camp = Counter(section_of(u) for u in picked)
+
+    def add(u: str) -> None:
+        picked.append(u)
+        outlets.add(source_of(u))
+        per_camp[section_of(u)] += 1
+
+    for u in recent:  # добор — издания, которых ещё нет, не больше SR_FIRST_PER_CAMP от стороны
+        if len(picked) < n and u not in picked and source_of(u) not in outlets and per_camp[section_of(u)] < SR_FIRST_PER_CAMP:
+            add(u)
+    for u in recent:  # затем повторы изданий, с тем же пределом; и только если не хватило — что угодно
+        if len(picked) < n and u not in picked and per_camp[section_of(u)] < SR_FIRST_PER_CAMP:
+            add(u)
     for u in recent:
         if len(picked) < n and u not in picked:
-            picked.append(u)
+            add(u)
     order = {u: i for i, u in enumerate(news)}
     return sorted(picked, key=order.get)
 
