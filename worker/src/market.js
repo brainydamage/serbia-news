@@ -309,7 +309,7 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
     if (!h || !jumped(h) || now - last.at < JUMP_COOLDOWN || repeat) return;
     jumps[id] = { at: now, p: h.now };
     messages.push(`${h.now > h.hourAgo ? "📈" : "📉"} <b>${esc(short(c.name))}</b>: ${cents(h.hourAgo)} → <b>${cents(h.now)}</b> за час\n` +
-      `за час от ${cents(h.min)} до ${cents(h.max)} · <a href="${EVENT_URL}/${c.slug}">рынок</a>`);
+      `мин ${cents(h.min)} · макс ${cents(h.max)} · <a href="${EVENT_URL}/${c.slug}">рынок</a>`);
   });
 
   messages.unshift(...top);
@@ -344,7 +344,7 @@ function focusJump(c, f, h, trades, news, now) {
   const mine = news.filter(n => n.name === c.name && now - n.at <= FOCUS_NEWS_HOURS * 3600).slice(-3);
   return [
     `⭐${h.now > h.hourAgo ? "📈" : "📉"} <b>${esc(short(c.name))}</b>: ${cents(h.hourAgo)} → <b>${cents(h.now)}</b> за час` + yours(c, f),
-    `за час от ${cents(h.min)} до ${cents(h.max)} · ${quotes(c)} · <a href="${EVENT_URL}/${c.slug}">рынок</a>`,
+    `мин ${cents(h.min)} · макс ${cents(h.max)} · ${quotes(c)} · <a href="${EVENT_URL}/${c.slug}">рынок</a>`,
     big.length ? `<b>Крупные сделки за час</b>\n${big.map(t => `${tradeBlock([t], cands0(c, t))} · ${esc(nickOf(t))}`).join("\n")}` : "",
     mine.length ? `<b>Новости о нём</b>\n${mine.map(n => `• <a href="${esc(n.url)}">${esc(n.source)}</a>: ${esc(n.title)} (${ago(n.at, now)})`).join("\n")}`
       : "Новых новостей о нём не было",
