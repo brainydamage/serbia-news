@@ -46,11 +46,10 @@ SURNAMES = {
 }
 NAME_RES = {name: re.compile(rx, re.IGNORECASE) for name, rx in NAMES.items()}
 SURNAME_RES = {name: (re.compile(rx, re.IGNORECASE), re.compile(ex, re.IGNORECASE)) for name, (rx, ex) in SURNAMES.items()}
-# кандидат — в связи с правительством: премьер, мандатар, правительство, министр. «Кандидат» сюда не входит: Фриц и Бакич
-# каждый день говорят о кандидате в президенты. Шошкич — фаворит рынка, о нём — всё
-GOVERNMENT = re.compile(r"premijer|mandatar|\bvlad[aeiu]\b|ministar|премијер|премьер|мандатар|\bвлад[аеиу]\b|правительств|министр",
-                        re.IGNORECASE)
-SOSKIC = re.compile(r"šoški|soskic|шошки", re.IGNORECASE)
+# кандидат — вместе с премьерством: премьер, мандатар, председатель правительства. Не «влада» и не «министр»: так 05.12
+# в «выбор премьера» попали Бакич о кресле министра полиции и Бауцал о гололёде
+PREMIER = re.compile(r"premijer|mandatar|predsedni\w*\s+vlade|премијер|мандатар|председни\w*\s+владе|премьер"
+                     r"|глав\w*\s+правительств|председател\w*\s+правительств", re.IGNORECASE)
 # мандатар и премьер бывают и не сербские: Республика Сербская (Додик), Черногория, Испания, Израиль… — такое без кандидата
 # с рынка не шлём
 ELSEWHERE = re.compile(
@@ -75,9 +74,9 @@ def mentions(text: str) -> list[str]:
 def selection(text: str, names: list[str]) -> bool:
     """Новость о выборе премьера — её шлём всегда; остальные упоминания кандидатов worker шлёт, только если кандидат
     отмечен (/focus)."""
-    if SOSKIC.search(text) or (names and GOVERNMENT.search(text)):
-        return True
-    return bool(SELECTION.search(text)) and not ELSEWHERE.search(text)
+    if ELSEWHERE.search(text):
+        return False
+    return bool(SELECTION.search(text) or (names and PREMIER.search(text)))
 
 
 def send(archive: dict, since: str) -> None:
