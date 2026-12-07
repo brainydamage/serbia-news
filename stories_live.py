@@ -1495,12 +1495,49 @@ def summarize(state: dict, vectors: dict, sid: str, ask) -> dict:
         return {}
 
 
+# Поиск по архиву (/ru/arhiv/): строка темы — адрес, названия, итог, даты, число новостей. Замороженные — в ветке,
+# idx/<месяц последней новости>.json (дописываются при заморозке), живые темы из paged — site/arhiv/idx/live.json каждую
+# сборку. Ищет браузер: ~600 байт на тему, около 10 МБ в год, грузит месяцы от новых к старым
+def index_entry(record: dict) -> dict:
+    return {"k": record["slug"], "ru": record["ru"], "sr": record.get("sr", ""), "s": record.get("summary", {}),
+            "a": record["created"][:10], "b": record["updated"][:10], "n": len(record["news"])}
+
+
+def index_add(record: dict) -> None:
+    """Строка замороженной темы — в ARHIV_DIR/idx/<месяц>.json; тема с тем же адресом заменяется."""
+    path = ARHIV_DIR / "idx" / f"{record['updated'][:7]}.json"
+    try:
+        rows = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        rows = []
+    entry = index_entry(record)
+    _arhiv_write(path, [r for r in rows if r["k"] != entry["k"]] + [entry])
+
+
+def index_backfill() -> int:
+    """Поиска ещё нет (ветка старше него) — строки всех замороженных тем из ARHIV_DIR/t/, один раз."""
+    if (ARHIV_DIR / "idx").is_dir() or not (ARHIV_DIR / "t").is_dir():
+        return 0
+    done = 0
+    for path in sorted((ARHIV_DIR / "t").glob("*.json")):
+        try:
+            record = json.loads(path.read_text("utf-8"))
+        except ValueError:
+            continue
+        if "news" in record and record["news"]:
+            index_add(record)
+            done += 1
+    (ARHIV_DIR / "idx").mkdir(exist_ok=True)
+    return done
+
+
 def archive_gone(state: dict, vectors: dict, ask, now: str, everything: bool = False) -> tuple[int, int]:
     """Перед forget_old: темы страницы, которые сейчас забудутся, — в архив (ARHIV_DIR/t/) с итогом; влитые в другую —
     перенаправлением. everything — все темы страницы (раскладка заново: у новых тем будут новые номера). Ветки архива
     нет (локальный запуск) — ничего не делает: темы помнятся, пока она не появится. Возвращает (заморожено, перенаправлено)."""
     if not ARHIV_DIR.is_dir():
         return 0, 0
+    index_backfill()
     paged = state.setdefault("paged", {})
     # до архива страницы тем были только у топа: их адреса (slugs) — тоже в архив
     for sid, slug in state.get("slugs", {}).items():
@@ -1527,6 +1564,7 @@ def archive_gone(state: dict, vectors: dict, ask, now: str, everything: bool = F
                 record["sr"] = record["sr"] or summary["title_sr"]
             record["frozen"] = now
             _arhiv_write(ARHIV_DIR / "t" / f"{key}.json", record)
+            index_add(record)
             if key != sid:
                 _arhiv_write(ARHIV_DIR / "t" / f"{sid}.json", {"see": key})
             del paged[sid]
@@ -2102,6 +2140,7 @@ READER = {
         "day_lead": "sve teme koje su tog dana bile među glavnim", "day_going": "dan još traje, lista se dopunjava",
         "that_day": "tog dana", "prev_day": "Prethodni dan", "next_day": "Sledeći dan", "to_arhiv": "Arhiva po danima",
         "in_days": "Među temama dana:", "live": "Tema se još prati, ali trenutno nije među glavnim.",
+        "find": "Pronađi temu: dizel, Čupić, REM…", "found_none": "Ništa nije pronađeno", "live_now": "o temi se još piše",
         "notfound": "Ove teme nema u arhivi", "notfound_lead": "Možda je adresa netačna. Teme po danima su u arhivi.",
         "months_nom": ["Januar", "Februar", "Mart", "April", "Maj", "Jun", "Jul", "Avgust", "Septembar", "Oktobar",
                        "Novembar", "Decembar"],
@@ -2125,6 +2164,7 @@ READER = {
         "day_lead": "все темы, которые за день побывали среди главных", "day_going": "день ещё идёт, список пополняется",
         "that_day": "за день", "prev_day": "Предыдущий день", "next_day": "Следующий день", "to_arhiv": "Архив по дням",
         "in_days": "В темах дня:", "live": "Тему ещё пишут, но сейчас её нет среди главных.",
+        "find": "Найти тему: дизель, Чупич, REM…", "found_none": "Ничего не нашлось", "live_now": "тему ещё пишут",
         "notfound": "Такой темы в архиве нет", "notfound_lead": "Возможно, адрес неточный. Темы по дням — в архиве.",
         "months_nom": ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь",
                        "Ноябрь", "Декабрь"],
@@ -2269,7 +2309,63 @@ ARHIV_STYLE = """.dtop{list-style:none;margin:18px 0 0;padding:0;max-width:880px
 .sum{max-width:880px;font-size:17px;line-height:1.5;margin:10px 0 14px}
 .indays a{color:var(--muted);font-weight:700}
 .to-arhiv{margin:28px 0 0;font-size:14px;font-weight:700}.to-arhiv a{color:var(--muted);text-decoration:none}
+.arh-q{width:100%;max-width:880px;margin:6px 0 4px;padding:10px 16px;border:1.5px solid var(--soft);border-radius:22px;
+background:var(--bg);color:var(--text);font:inherit;font-size:16px}.arh-q:focus{outline:none;border-color:var(--hover)}
+.dtop .snip{margin:4px 0 0;font-size:14px;color:var(--text)}
 """
+
+# поиск по архиву тем (index_entry): всё — латиницей без диакритики, так «Чупич», «Čupić» и «Чупић» — одно слово;
+# каждое слово запроса должно найтись в названиях или итоге, совпадения в названии — выше, дальше — свежие
+ARHIV_SEARCH = r"""<script>
+(() => {
+const C = /*CFG*/, q = document.getElementById('arh-q'), res = document.getElementById('arh-res'), days = document.getElementById('arh-days');
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const count = (n, f) => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? f[0] : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? f[1] : f[2]);
+const T = {а:'a',б:'b',в:'v',г:'g',д:'d',ђ:'dj',е:'e',ё:'e',ж:'z',з:'z',и:'i',й:'j',ј:'j',к:'k',л:'l',љ:'lj',м:'m',н:'n',њ:'nj',о:'o',п:'p',р:'r',с:'s',т:'t',ћ:'c',у:'u',ф:'f',х:'h',ц:'c',ч:'c',џ:'dz',ш:'s',щ:'s',ъ:'',ы:'y',ь:'',э:'e',ю:'ju',я:'ja',đ:'dj'};
+const norm = s => String(s || '').toLowerCase().replace(/./g, c => T[c] ?? c)
+  .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ');
+const date = (a, b) => { const d = x => x.slice(8) + '.' + x.slice(5, 7) + '.'; return (a === b ? d(b) : d(a) + '–' + d(b)) + b.slice(0, 4); };
+let rows = null;
+async function load() {
+  if (rows) return rows;
+  const get = f => fetch('/arhiv/idx/' + f + '.json').then(r => r.ok ? r.json() : []).catch(() => []);
+  const months = await get('months');
+  const parts = await Promise.all(['live', ...months].map(get));
+  const seen = new Set();
+  rows = parts.flatMap((p, i) => p.map(r => ({...r, live: i === 0}))).filter(r => !seen.has(r.k) && seen.add(r.k));
+  rows.forEach(r => { r.hn = ' ' + norm(r.ru + ' ' + r.sr); r.hs = ' ' + norm((r.s && r.s.ru || '') + ' ' + (r.s && r.s.sr || '')); });
+  return rows;
+}
+let timer;
+async function search() {
+  const text = q.value.trim(), words = norm(text).split(' ').filter(w => w.length >= 2);
+  history.replaceState(null, '', text ? '?q=' + encodeURIComponent(text) : location.pathname);
+  if (!words.length) { res.hidden = true; days.hidden = false; return; }
+  const all = await load();
+  if (q.value.trim() !== text) return;
+  const found = [];
+  for (const r of all) {
+    let score = 0, ok = true;
+    for (const w of words) {
+      if (r.hn.includes(' ' + w)) score += 3; else if (r.hn.includes(w)) score += 2;
+      else if (r.hs.includes(w)) score += 1; else { ok = false; break; }
+    }
+    if (ok) found.push([score, r]);
+  }
+  found.sort((x, y) => y[0] - x[0] || (y[1].b > x[1].b ? 1 : y[1].b < x[1].b ? -1 : 0));
+  days.hidden = true; res.hidden = false;
+  res.innerHTML = found.length ? '<ol class="dtop">' + found.slice(0, 60).map(([, r]) => {
+    const name = C.lang === 'sr' ? (r.sr || r.ru) : r.ru, sum = r.s && r.s[C.lang];
+    return '<li><div><a href="/' + C.lang + '/arhiv/tema/#' + esc(r.k) + '">' + esc(name) + '</a><p class="meta">' + count(r.n, C.news) + ' · '
+      + date(r.a, r.b) + (r.live ? ' · ' + esc(C.live_now) : '') + '</p>' + (sum ? '<p class="snip">' + esc(sum) + '</p>' : '') + '</div></li>';
+  }).join('') + '</ol>' : '<p class="lead">' + esc(C.found_none) + '</p>';
+}
+q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 150); });
+q.addEventListener('focus', load, {once: true});
+const start = new URLSearchParams(location.search).get('q');
+if (start) { q.value = start; search(); }
+})();
+</script>"""
 
 # архивная страница темы — одна на все темы: данные — /arhiv/t/<адрес>.json (archive_gone, write_arhiv), разметка —
 # как у страницы темы (строки «время · издание заголовок», по дням)
@@ -2336,13 +2432,20 @@ def write_arhiv(state: dict, shown: list[str]) -> list[dict]:
     if ARHIV_DIR.is_dir():
         shutil.copytree(ARHIV_DIR, ARHIV_SITE, ignore=shutil.ignore_patterns(".git", "*.md"), dirs_exist_ok=True)
     on_page = set(shown)
+    live = []
     for sid in state.get("paged", {}):
         if sid not in state["stories"]:
             continue
         key = arhiv_key(state, sid)
-        _arhiv_write(ARHIV_SITE / "t" / f"{key}.json", {"page": key} if sid in on_page else {**theme_record(state, sid), "live": True})
+        record = theme_record(state, sid)
+        _arhiv_write(ARHIV_SITE / "t" / f"{key}.json", {"page": key} if sid in on_page else {**record, "live": True})
         if key != sid:
             _arhiv_write(ARHIV_SITE / "t" / f"{sid}.json", {"see": key})
+        live.append(index_entry(record))
+    # поиск: живые темы — отдельным файлом, месяцы архива — списком, от новых к старым
+    _arhiv_write(ARHIV_SITE / "idx" / "live.json", live)
+    months = sorted((p.stem for p in (ARHIV_SITE / "idx").glob("????-??.json")), reverse=True)
+    _arhiv_write(ARHIV_SITE / "idx" / "months.json", months)
     days = []
     for path in sorted((ARHIV_DIR / "dni").glob("*.json")) if (ARHIV_DIR / "dni").is_dir() else []:
         try:
@@ -2410,12 +2513,15 @@ def arhiv_pages(state: dict, lang: str, L: dict, head, script: str, shown: list[
             + (f' <span class="first">— {e(name(d["themes"][0]))}</span>' if d["themes"] else "") + '</li>' for d in ds)
         + '</ul>' for m, ds in by_month.items())
     root.mkdir(parents=True, exist_ok=True)
+    search_cfg = {"lang": lang, "news": L["news"], **{k: L[k] for k in ("found_none", "live_now")}}
     (root / "index.html").write_text(f"""{head(f"{L['arhiv']} — Vestomat", "", base="arhiv", index=True)}
 <a class="back" href="/{lang}/plot/">← {L["title"]}</a>
 <h1>{L["arhiv"]}</h1>
 <p class="lead">{L["arhiv_lead"]}</p>
-{months or f"<p>{L['none']}</p>"}
-</div>{script}</body></html>""", "utf-8")
+<input class="arh-q" id="arh-q" type="search" autocomplete="off" placeholder="{e(L["find"])}" aria-label="{e(L["find"])}">
+<div id="arh-res" hidden></div>
+<div id="arh-days">{months or f"<p>{L['none']}</p>"}</div>
+</div>{ARHIV_SEARCH.replace("/*CFG*/", json.dumps(search_cfg, ensure_ascii=False).replace("</", "<\\/"))}{script}</body></html>""", "utf-8")
     config = json.loads(SOURCES_FILE.read_text("utf-8"))
     cfg = {"lang": lang, "news": L["news"], "outlets": L["outlets"], "days": L["days"], "months": L["months"],
            "core": [c for c in SR_SPECTRUM if any(s["id"] == c for s in config["sections"])],
