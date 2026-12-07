@@ -1506,7 +1506,8 @@ def archive_gone(state: dict, vectors: dict, ask, now: str, everything: bool = F
 
 
 def day_top(state: dict, day: str) -> list[dict]:
-    """Темы дня: SHOW_TOP самых горячих за день из state["top"][day]. Тема, влитая с тех пор в другую, — той другой;
+    """Темы дня: все, что за день побывали в топе (state["top"][day] — у каждой своя страница и ссылка), по самой
+    большой горячести за день. Тема, влитая с тех пор в другую, — той другой;
     у темы — новости и издания за этот день (по Белграду)."""
     owner = {it["part"]: it["story"] for it in state["items"].values() if it.get("story") and it.get("part")}
     heats = {}
@@ -1515,7 +1516,7 @@ def day_top(state: dict, day: str) -> list[dict]:
         if sid in state["stories"]:
             heats[sid] = max(heats.get(sid, 0.0), h)
     out = []
-    for sid in sorted(heats, key=heats.get, reverse=True)[:stories.SHOW_TOP]:
+    for sid in sorted(heats, key=heats.get, reverse=True):
         mine = [state["items"][u] for u in state["stories"][sid]["urls"]
                 if datetime.fromisoformat(_when(state, u)).astimezone(LOCAL_TZ).date().isoformat() == day]
         p = state.get("paged", {}).get(sid, {})
@@ -2068,8 +2069,8 @@ READER = {
         "others": "Ostali mediji:", "nth": "tema dana", "last": "poslednja", "by_time": "Po vremenu",
         "by_side": "Po stranama", "by_ep": "Po događajima", "more": "Još", "less": "Skupi", "prev": "Prethodna tema", "next": "Sledeća tema",
         "none": "Još nema tema.", "min": "min", "h": "h",
-        "arhiv": "Arhiva tema", "arhiv_lead": "Teme dana — svakog dana 30 tema o kojima je pisalo najviše medija",
-        "day_lead": "teme o kojima je pisalo najviše medija", "day_going": "dan još traje, lista se dopunjava",
+        "arhiv": "Arhiva tema", "arhiv_lead": "Teme dana — sve teme koje su tog dana bile među glavnim",
+        "day_lead": "sve teme koje su tog dana bile među glavnim", "day_going": "dan još traje, lista se dopunjava",
         "that_day": "tog dana", "prev_day": "Prethodni dan", "next_day": "Sledeći dan", "to_arhiv": "Arhiva po danima",
         "in_days": "Među temama dana:", "live": "Tema se još prati, ali trenutno nije među glavnim.",
         "notfound": "Ove teme nema u arhivi", "notfound_lead": "Možda je adresa netačna. Teme po danima su u arhivi.",
@@ -2091,8 +2092,8 @@ READER = {
         "others": "Остальные издания:", "nth": "тема дня", "last": "последняя", "by_time": "По времени",
         "by_side": "По сторонам", "by_ep": "По сюжетам", "more": "Ещё", "less": "Свернуть", "prev": "Предыдущая тема", "next": "Следующая тема",
         "none": "Тем пока нет.", "min": "мин", "h": "ч",
-        "arhiv": "Архив тем", "arhiv_lead": "Темы дня — каждый день 30 тем, о которых писало больше всего изданий",
-        "day_lead": "темы, о которых писало больше всего изданий", "day_going": "день ещё идёт, список пополняется",
+        "arhiv": "Архив тем", "arhiv_lead": "Темы дня — все темы, которые за день побывали среди главных",
+        "day_lead": "все темы, которые за день побывали среди главных", "day_going": "день ещё идёт, список пополняется",
         "that_day": "за день", "prev_day": "Предыдущий день", "next_day": "Следующий день", "to_arhiv": "Архив по дням",
         "in_days": "В темах дня:", "live": "Тему ещё пишут, но сейчас её нет среди главных.",
         "notfound": "Такой темы в архиве нет", "notfound_lead": "Возможно, адрес неточный. Темы по дням — в архиве.",
