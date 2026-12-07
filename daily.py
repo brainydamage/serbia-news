@@ -404,6 +404,9 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
         if not themes:
             print("Сводка дня: тем за сутки нет", file=sys.stderr)
             return
+        if not getattr(spend, "allowed", lambda _: True)("сводка"):  # предохранитель расходов (stories_live.spender)
+            print("Сводка дня: остановлено предохранителем расходов", file=sys.stderr)
+            return
         import anthropic
 
         client = anthropic.Anthropic(max_retries=translate.API_RETRIES)

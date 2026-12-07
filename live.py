@@ -292,6 +292,9 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
     found = signals(state, now, live["asked"])
     if not found:
         return
+    if not getattr(spend, "allowed", lambda _: True)("срочное"):  # предохранитель расходов (stories_live.spender)
+        print("Срочное: остановлено предохранителем расходов", file=sys.stderr)
+        return
     import anthropic
 
     feedback = (translate.reports_api(None, "live") or {}).get("feedback", [])

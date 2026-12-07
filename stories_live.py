@@ -379,12 +379,58 @@ def step_of(system: str) -> str:
             SUMMARY_PROMPT: "итоги"}.get(system, "другое")
 
 
+# Предохранитель расходов (08.12): 07.12 после выкатки новых эпизодов порог пересборки срабатывал сразу, и эпизоды
+# делились бы заново каждую сборку, по $0.13 каждые 15 минут, пока кто-нибудь не заметит. Теперь у каждого шага — порог
+# на день: SPEND_TIMES его медианы за SPEND_WEEK прошлых дней, не меньше SPEND_FLOOR. Мелкий шаг (SPEND_SMALL) выше порога
+# до полуночи не спрашивает модель — сайт живёт дальше со старыми эпизодами, без итогов и т. п.; основной (раскладка,
+# склейка, аудит, срочное, сводка) не останавливается: без него темы замрут, — только сообщение. Выше SPEND_DAY за день
+# (без раскладки заново) стоп мелким шагам, пакетам (склейка, деление, перепроверка, аудит), сводке и срочному; раскладка
+# и то, что она спрашивает сразу, идут дальше. О каждом пороге — одно сообщение в чат бота за день
+SPEND_SMALL = {"эпизоды", "итоги", "заголовки sr", "адреса", "имена"}
+SPEND_TIMES, SPEND_FLOOR, SPEND_WEEK = 3, 0.30, 7
+SPEND_DAY = 4.0  # обычный день — $1.1–1.7
+SPEND_ALERTS: list[str] = []  # сообщения этой сборки — уходят в чат после сохранения состояния (run)
+
+
+class SpendStop(RuntimeError):
+    """Шаг остановлен предохранителем расходов до полуночи."""
+
+
+def spend_limit(state: dict, day: str, step: str) -> tuple[float, float]:
+    """(порог шага на день, его медиана за SPEND_WEEK прошлых дней)."""
+    past = [v.get("steps", {}).get(step, {}).get("usd", 0.0) for d, v in sorted(state.get("spent", {}).items()) if d < day]
+    past = sorted(past[-SPEND_WEEK:])
+    median = past[len(past) // 2] if past else 0.0
+    return max(SPEND_TIMES * median, SPEND_FLOOR), median
+
+
 def spender(state: dict, day: str):
-    """spend(шаг, usage): расход запроса — в state["spent"][день] и по шагам — в state["spent"][день]["steps"]."""
+    """spend(шаг, usage): расход запроса — в state["spent"][день] и по шагам — в state["spent"][день]["steps"].
+    spend.allowed(шаг) — можно ли шагу спрашивать модель (предохранитель); spend.rebuilding = True — раскладка заново,
+    предохранитель молчит."""
     import threading
 
     spent = state.setdefault("spent", {})
+    told = state.setdefault("spend_alerts", {})
+    state["spend_alerts"] = told = {d: v for d, v in told.items() if d >= day} | {day: told.get(day, [])}
     lock = threading.Lock()  # эпизоды спрашивают модель из нескольких потоков (assign_episodes)
+
+    def tell(key: str, text: str) -> None:
+        if key not in told[day]:
+            told[day].append(key)
+            SPEND_ALERTS.append(text)
+            print(f"Сюжеты: {text}", file=sys.stderr)
+
+    def total_now() -> float:
+        today = spent.get(day, {})
+        return today.get("usd", 0.0) - today.get("rebuild", 0.0)
+
+    def allowed(step: str) -> bool:
+        if spend.rebuilding:
+            return True
+        if step != "раскладка" and total_now() >= SPEND_DAY:
+            return False
+        return step not in SPEND_SMALL or spent.get(day, {}).get("steps", {}).get(step, {}).get("usd", 0.0) < spend_limit(state, day, step)[0]
 
     def spend(step: str, usage: dict) -> None:
         with lock:
@@ -395,10 +441,20 @@ def spender(state: dict, day: str):
         total["calls"] += 1
         for k in ("in", "out", "usd", "read"):  # read — часть входа из кэша
             total[k] = round(total.get(k, 0) + usage[k], 6)
-        step = total.setdefault("steps", {}).setdefault(step, {"calls": 0, "usd": 0.0})
+        name, step = step, total.setdefault("steps", {}).setdefault(step, {"calls": 0, "usd": 0.0})
         step["calls"] += 1
         step["usd"] = round(step["usd"] + usage["usd"], 6)
+        if spend.rebuilding:
+            return
+        limit, median = spend_limit(state, day, name)
+        if step["usd"] >= limit:
+            tell(name, f"⚠️ Расход: шаг «{name}» за сегодня ${step['usd']:.2f}, обычно ${median:.2f} в день (порог ${limit:.2f}). "
+                       + ("Шаг остановлен до полуночи." if name in SPEND_SMALL else "Шаг не останавливаю: без него темы замрут — проверь."))
+        if total_now() >= SPEND_DAY:
+            tell("день", f"⛔ Расход за день ${total_now():.2f} — выше потолка ${SPEND_DAY:.2f}. До полуночи остановлено "
+                         "всё, кроме раскладки: склейка, аудит, сводка, срочное, эпизоды, итоги.")
 
+    spend.allowed, spend.rebuilding = allowed, False
     return spend
 
 
@@ -407,10 +463,15 @@ def ask_with_spending(client, spend):
 
     def ask(system: str, content: str, schema: dict, effort: str = stories.EFFORT,
             model: str = stories.MODEL, price: tuple[float, float] | None = None) -> tuple[dict, dict]:
+        # останавливаем только мелкие шаги: их вызовы обёрнуты и переживут остановку. Основные шаги внутри раскладки
+        # и склейки (перепроверка, фильтр склейки, карточки) спрашивают модель без обёртки — их держит send и потолок дня
+        if (step := step_of(system)) in SPEND_SMALL and not spend.allowed(step):
+            raise SpendStop(f"шаг «{step}» остановлен предохранителем расходов до полуночи")
         answer, usage = stories.ask_model(client, system, content, schema, effort, model, price)
-        spend(step_of(system), usage)
+        spend(step, usage)
         return answer, usage
 
+    ask.allowed = spend.allowed
     return ask
 
 
@@ -418,6 +479,9 @@ def send(client, state: dict, kind: str, calls: list[tuple], sent: dict, now: st
     """Запросы calls — [(system, content, schema, effort, model, price)] — пакетом вида kind (BATCH_KINDS); sent —
     что понадобится, чтобы применить ответы. Ушли пакетом — None: ответы соберёт collect. Пакет не ушёл или
     спрашивать нечего — ответы сразу: ({номер запроса: ответ}, во что обошлись)."""
+    if calls and not all(getattr(ask, "allowed", lambda _: True)(step_of(c[0])) for c in calls):
+        print(f"Сюжеты: пакет «{BATCH_KINDS[kind]}» не отправлен — предохранитель расходов", file=sys.stderr)
+        return None
     if calls:
         try:
             batch = client.messages.batches.create(requests=[{"custom_id": str(k), "params": stories.request(*call[:5])}
@@ -661,6 +725,7 @@ def run(archive: dict, sections: dict) -> None:
 
     day = datetime.fromisoformat(now).astimezone(LOCAL_TZ).date().isoformat()
     spend = spender(state, day)
+    spend.rebuilding = bool(rebuilt)
     ask = ask_with_spending(client, spend)
     usd, merges = state.get("spent", {}).get(day, {}).get("usd", 0), len(state.get("merges", []))
     # ответы пакетов прошлых сборок — до новых новостей: склейки и выделения применяем к раскладке, которую видела модель
@@ -693,7 +758,10 @@ def run(archive: dict, sections: dict) -> None:
         print(f"Сюжеты: разложено всё за {(time.monotonic() - started) / 60:.0f} мин; "
               "имена и поиск отдельных событий в больших сюжетах…", file=sys.stderr)
     recheck_later(client, state, now, ask)
-    name_stories(state, vectors, ask, now)
+    try:  # имена — мелкий шаг: его может остановить предохранитель расходов, темы останутся с прежними именами
+        name_stories(state, vectors, ask, now)
+    except SpendStop as exc:
+        print(f"Сюжеты: {exc}", file=sys.stderr)
     try:  # эпизоды больших тем — для страниц тем; не вышло — темы покажутся без них, по дням
         name_episodes(state, vectors, ask, page_stories(state, now)[0])
     except Exception as exc:  # noqa: BLE001
@@ -786,6 +854,8 @@ def run(archive: dict, sections: dict) -> None:
     # срочное в @vestomat_live — каждую сборку, если тема резко пошла и модель сочла её срочной (live.py)
     live.post(state, vectors, now, LOCAL_TZ, spend)
     save_state(state, vectors)
+    if SPEND_ALERTS:  # предохранитель расходов — в чат бота, после сохранения: отметка «написали» уже в состоянии
+        translate.reports_api({"results": [{"text": t} for t in SPEND_ALERTS]}, "stories")
     if done:  # ответы в Telegram — после сохранения: не сохранилось — команды применятся заново в следующей сборке
         translate.reports_api({"results": [{"message": c.get("message"), "text": c["result"]} for c in done]}, "stories")
     if audit is not None:
@@ -2269,6 +2339,8 @@ def assign_episodes(state: dict, sid: str, eps: list[dict], urls: list[str], ask
             for u in chunk]}, ensure_ascii=False)
         try:
             answer, _ = ask(EPISODE_ASSIGN_PROMPT, content, EPISODE_ASSIGN_SCHEMA, EPISODE_EFFORT)
+        except SpendStop:  # не сохранять эпизоды без новостей: остаются прежние
+            raise
         except Exception as exc:  # noqa: BLE001
             print(f"Сюжеты: эпизоды {sid} — пачка не отнесена: {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
             return {}
