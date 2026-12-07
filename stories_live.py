@@ -375,15 +375,22 @@ def step_of(system: str) -> str:
     return {stories.SYSTEM_PROMPT: "раскладка", stories.RECHECK_PROMPT: "перепроверка", stories.MERGE_PROMPT: "склейка",
             stories.LINES_PROMPT: "деление", NAME_PROMPT: "имена", stories.CARD_PROMPT: "карточки",
             stories_audit.AUDIT_PROMPT: "аудит", stories_audit.PARTS_PROMPT: "аудит", stories_audit.PLACE_PROMPT: "аудит",
-            stories_audit.ADVICE_PROMPT: "аудит", SR_HEAD_PROMPT: "заголовки sr", SLUG_PROMPT: "адреса", EPISODE_PROMPT: "эпизоды",
+            stories_audit.ADVICE_PROMPT: "аудит", SR_HEAD_PROMPT: "заголовки sr", SLUG_PROMPT: "адреса", EPISODE_PROMPT: "эпизоды", EPISODE_ASSIGN_PROMPT: "эпизоды",
             SUMMARY_PROMPT: "итоги"}.get(system, "другое")
 
 
 def spender(state: dict, day: str):
     """spend(шаг, usage): расход запроса — в state["spent"][день] и по шагам — в state["spent"][день]["steps"]."""
+    import threading
+
     spent = state.setdefault("spent", {})
+    lock = threading.Lock()  # эпизоды спрашивают модель из нескольких потоков (assign_episodes)
 
     def spend(step: str, usage: dict) -> None:
+        with lock:
+            _spend(step, usage)
+
+    def _spend(step: str, usage: dict) -> None:
         total = spent.setdefault(day, {"calls": 0, "in": 0, "out": 0, "usd": 0.0})
         total["calls"] += 1
         for k in ("in", "out", "usd", "read"):  # read — часть входа из кэша
@@ -1659,21 +1666,28 @@ def diverse_preview(news: list, section_of, source_of, when_of, core: list, n: i
 
 SR_CAMP_FIRST = 8  # на странице сюжета — сколько новостей каждой стороны видно сразу
 # большая тема на странице — по эпизодам: 22.11 s9278 (учредительное заседание Скупщины, 2000 новостей за неделю)
-# сплошной лентой по дням читать было невозможно. Эпизоды — группы похожих новостей (k-means по векторам), названия
-# им даёт Haiku по самым типичным новостям группы (EPISODE_PROMPT); на странице — самые горячие сверху, как темы. Склеенные части
-# тут не помогают: 1400 новостей s9278 раскладка сразу положила в саму тему. Подписывать эпизод самой типичной новостью
-# — обманчиво: 163 новости о нападении на Вукичевич и споре в Скупщине об извинениях звались «Лидию облили йогуртом».
-# Эпизоды хранятся в state["episodes"]: заново — когда тема выросла в EPISODES_REDO раза, а пока новые новости идут в
-# ближайший эпизод. Иначе от сборки к сборке менялись бы и группы, и названия (и запросы к модели)
+# сплошной лентой по дням читать было невозможно. На странице — самые горячие эпизоды сверху, как темы.
+# До 08.12 эпизоды были группами похожих новостей (k-means по векторам), модель только называла готовые группы. Похожесть
+# ловит слова, а не события: в теме выборов (2500 новостей, 9 групп) всё со словами «РИК», «кандидатура», «подписи»
+# смешивалось — Вулин, не сумевший выдвинуться, шёл в «Кандидатуру Зораны Михайлович», а регистрация Карича — свежий
+# поворот без своей группы — расползалась по «Подаче подписей» и «Срокам работы РИК»: новости после сборки групп шли в
+# ближайшую по вектору. Теперь эпизоды делает модель по заголовкам: EPISODE_PROMPT по выборке выделяет эпизоды с
+# определением (about), EPISODE_ASSIGN_PROMPT относит к ним все новости пачками, а новые — каждую сборку. Новость не о
+# каком эпизоде («new») — в «Другое»; набралось таких EPISODE_NEW — эпизоды заново, как и при росте темы в EPISODES_REDO раза
 EPISODES_FROM = 300  # со скольких новостей тема показывается по эпизодам (22.11: со 100 делились и темы, которые лентой читаются и так)
-EPISODE_SIZE = 150  # примерно столько новостей на эпизод
-EPISODES_MIN, EPISODES_MAX = 4, 12
-EPISODE_SMALL = 0.015  # эпизод меньше этой доли темы (и меньше 5 новостей) уходит в ближайший
 EPISODES_REDO = 1.25
-EPISODE_SHOWN = 8  # сколько самых типичных новостей эпизода видит модель
-EPISODE_PROMPT = """Ты делишь большую тему агрегатора новостей о Сербии на эпизоды для читателя. Новости уже разбиты на группы; ты даёшь каждой группе название.
-Вход — JSON: theme — название всей темы; episodes — группы, id вида E…: count — сколько в ней новостей, from и to — даты первой и последней, news — самые типичные её новости.
-Для каждой группы верни ru — название по-русски и sr — то же по-сербски латиницей. Название — от двух до шести слов, как подзаголовок раздела: именительный падеж, без глагола в личной форме, без оценок, без кавычек вокруг и без точки в конце («Выбор председателя Скупщины», «Нападение на Лидию Вукичевич», «Выборы вице-спикеров»). Оно о том, что объединяет новости группы, а не об одной из них. Не повторяй название темы и не давай двум группам одинаковых названий: если группы похожи, назови, чем они различаются. Имена людей и организаций по-сербски — в сербском написании (Vukićević, Čupić, SNS)."""
+EPISODE_PLAN = 80  # сколько заголовков за всё время темы видит модель, выделяя эпизоды (равномерно по времени)
+EPISODE_PLAN_RECENT, EPISODE_RECENT = 40, timedelta(hours=48)  # и ещё столько — за последние 48 часов: новые повороты
+EPISODE_CHUNK = 150  # сколько новостей относить к эпизодам за запрос
+EPISODE_WORKERS = 6  # запросов одновременно при сборке эпизодов заново
+EPISODE_NEW = (15, 0.03)  # эпизоды заново, когда «ни к одному» набралось столько новостей или такая доля темы
+EPISODE_EFFORT = "medium"
+EPISODE_OTHER = {"ru": "Другое", "sr": "Ostalo"}
+EPISODE_PROMPT = """Ты делишь большую тему агрегатора новостей о Сербии на эпизоды для читателя.
+Вход — JSON: theme — название темы; count — сколько в ней новостей; news — выборка её заголовков и пересказов по-русски с датами, по порядку времени: часть — равномерно за всё время темы, часть — за последние два дня.
+Выдели от 4 до 12 эпизодов — отдельных событий или линий внутри темы, которые читатель захочет читать по отдельности. Эпизод — одно событие или цепочка шагов одного участника (выдвижение, сбор подписей и регистрация одного кандидата; решения одного органа по одному вопросу), а не тип новостей и не набор слов. Эпизоды не пересекаются: любая новость темы должна подходить ровно к одному. Заметное событие — свой эпизод, даже если оно свежее и новостей о нём пока мало; мелочи одного рода — вместе.
+Для каждого верни id (E0, E1, …), ru — название по-русски, sr — то же по-сербски латиницей, about — одной фразой по-русски, какие новости сюда относятся (и, если есть похожий эпизод, — чем они отличаются).
+Название — от двух до шести слов, как подзаголовок раздела: именительный падеж, без глагола в личной форме, без оценок, без кавычек вокруг и без точки в конце («Выбор председателя Скупщины», «Нападение на Лидию Вукичевич», «Выдвижение Ивицы Дачича»). Не повторяй название темы. Имена людей и организаций по-сербски — в сербском написании (Vukićević, Čupić, SNS)."""
 EPISODE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -1681,13 +1695,33 @@ EPISODE_SCHEMA = {
             "type": "array",
             "items": {
                 "type": "object",
-                "properties": {"id": {"type": "string"}, "ru": {"type": "string"}, "sr": {"type": "string"}},
-                "required": ["id", "ru", "sr"],
+                "properties": {"id": {"type": "string"}, "ru": {"type": "string"}, "sr": {"type": "string"},
+                               "about": {"type": "string"}},
+                "required": ["id", "ru", "sr", "about"],
                 "additionalProperties": False,
             },
         }
     },
     "required": ["episodes"],
+    "additionalProperties": False,
+}
+EPISODE_ASSIGN_PROMPT = """Ты относишь новости большой темы агрегатора новостей о Сербии к её эпизодам.
+Вход — JSON: theme — название темы; episodes — эпизоды: id, ru — название, about — какие новости к нему относятся; news — новости: id, date, text — заголовок и пересказ по-русски.
+Для каждой новости верни id и e — id эпизода, о котором она. Новость о нескольких эпизодах — к тому, о котором она прежде всего (о чём заголовок). Если новость не подходит ни к одному эпизоду — она о другом событии, которого среди эпизодов нет, — e равно "new". Верни ответ для каждой новости из news."""
+EPISODE_ASSIGN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "a": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "e": {"type": "string"}},
+                "required": ["id", "e"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["a"],
     "additionalProperties": False,
 }
 SR_COLORS = {"independent": "#1d4ed8", "investigations": "#8ec7c3", "progov": "#dc2626", "state": "#c084fc",
@@ -2185,38 +2219,6 @@ def _unit(v: np.ndarray) -> np.ndarray:
     return v / (np.linalg.norm(v, axis=-1, keepdims=True) + 1e-9)
 
 
-def clusters(vectors: dict, urls: list[str]) -> list[list[str]]:
-    """Группы похожих новостей (k-means по векторам, примерно EPISODE_SIZE в группе, от EPISODES_MIN до EPISODES_MAX);
-    маленькие уходят в ближайшие. Новости без вектора — в самую большую."""
-    good = [u for u in urls if u in vectors]
-    if len(good) < EPISODES_MIN:
-        return []
-    v = _unit(np.stack([vectors[u] for u in good]).astype(np.float32))
-    k = min(EPISODES_MAX, max(EPISODES_MIN, round(len(good) / EPISODE_SIZE)))
-    rng = np.random.default_rng(0)  # одни и те же группы для одной и той же темы
-    centers = [v[int(rng.integers(len(good)))]]
-    for _ in range(k - 1):  # k-means++: следующий центр — подальше от уже выбранных
-        far = np.clip(1 - (v @ np.stack(centers).T).max(axis=1), 0, None) ** 2
-        centers.append(v[int(rng.choice(len(good), p=far / far.sum()))] if far.sum() else v[int(rng.integers(len(good)))])
-    c = np.stack(centers)
-    alive = np.ones(k, bool)
-    for _ in range(30):
-        label = np.where(alive, v @ c.T, -9).argmax(axis=1)
-        sizes = np.bincount(label, minlength=k)
-        small = alive & (sizes < max(5, EPISODE_SMALL * len(good)))
-        if small.any() and alive.sum() > EPISODES_MIN:  # самую маленькую — в соседние, и считаем заново
-            alive[int(np.where(small, sizes, 10 ** 9).argmin())] = False
-            continue
-        new = _unit(np.stack([v[label == j].mean(axis=0) if alive[j] and sizes[j] else c[j] for j in range(k)]))
-        if np.allclose(new, c):
-            break
-        c = new
-    label = np.where(alive, v @ c.T, -9).argmax(axis=1)
-    groups = [[good[i] for i in np.where(label == j)[0]] for j in range(k) if (label == j).any()]
-    max(groups, key=len).extend(u for u in urls if u not in vectors)
-    return groups
-
-
 def typical_of(vectors: dict, urls: list[str], n: int) -> list[str]:
     """n новостей, больше всех похожих на остальные (из не больше 400 — равномерно)."""
     pool = [u for u in urls[::max(len(urls) // 400, 1)] if u in vectors]
@@ -2226,68 +2228,111 @@ def typical_of(vectors: dict, urls: list[str], n: int) -> list[str]:
     return [pool[i] for i in np.argsort(-(v @ v.mean(axis=0)))[:n]]
 
 
-def sample_of(state: dict, vectors: dict, urls: list[str]) -> list[str]:
-    """Что модель видит об эпизоде: половина — самые типичные новости, половина — взятые равномерно по времени, чтобы
-    название было про всю группу, а не про её середину. Копии — одной строкой."""
-    by_time = sorted(urls, key=lambda u: _when(state, u))
-    spread = by_time[::max(len(by_time) // (EPISODE_SHOWN // 2), 1)]
-    texts = [stories.text_of(state["items"][u]) for u in typical_of(vectors, urls, EPISODE_SHOWN * 2) + spread]
-    core, rest = list(dict.fromkeys(texts[:EPISODE_SHOWN * 2]))[:EPISODE_SHOWN // 2], texts[EPISODE_SHOWN * 2:]
-    return list(dict.fromkeys(core + rest))[:EPISODE_SHOWN]
+def _episode_line(state: dict, u: str) -> str:
+    return f"{_when(state, u)[:10]} {stories.text_of(state['items'][u])}"
+
+
+def plan_episodes(state: dict, sid: str, ask) -> list[dict]:
+    """Эпизоды темы от модели (EPISODE_PROMPT) по выборке заголовков: [{"id", "ru", "sr", "about"}]."""
+    urls = sorted(state["stories"][sid]["urls"], key=lambda u: _when(state, u))
+    last = datetime.fromisoformat(_when(state, urls[-1]))
+    recent = [u for u in urls if last - datetime.fromisoformat(_when(state, u)) <= EPISODE_RECENT]
+    picked = urls[::max(len(urls) // EPISODE_PLAN, 1)] + recent[::max(len(recent) // EPISODE_PLAN_RECENT, 1)]
+    picked = sorted(set(picked), key=lambda u: _when(state, u))
+    content = json.dumps({"theme": state.get("names", {}).get(sid, ""), "count": len(urls),
+                          "news": list(dict.fromkeys(_episode_line(state, u) for u in picked))}, ensure_ascii=False)
+    answer, _ = ask(EPISODE_PROMPT, content, EPISODE_SCHEMA, EPISODE_EFFORT)
+    eps, seen = [], set()
+    for x in answer["episodes"]:
+        ru = stories.clean_name(x.get("ru", ""))
+        if ru and x["id"] not in seen:
+            seen.add(x["id"])
+            eps.append({"id": x["id"], "ru": ru, "sr": stories.clean_name(x.get("sr", "")) or ru,
+                        "about": " ".join(x.get("about", "").split())})
+    if len(eps) < 2:
+        raise ValueError(f"эпизодов {len(eps)}")
+    return eps
+
+
+def assign_episodes(state: dict, sid: str, eps: list[dict], urls: list[str], ask, workers: int = 1) -> dict[int, str]:
+    """К какому эпизоду каждая новость (EPISODE_ASSIGN_PROMPT): {номер новости: id эпизода или "new"}. Пачками по
+    EPISODE_CHUNK, до workers запросов сразу. Пачка без ответа — её новостей нет в итоге (отнесём в следующей сборке)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    ids = {ep["id"] for ep in eps}
+    known = {state["items"][u]["n"] for u in urls}
+    episodes_ = [{"id": ep["id"], "ru": ep["ru"], "about": ep["about"]} for ep in eps]
+
+    def one(chunk: list[str]) -> dict[int, str]:
+        content = json.dumps({"theme": state.get("names", {}).get(sid, ""), "episodes": episodes_, "news": [
+            {"id": f"N{state['items'][u]['n']}", "date": _when(state, u)[:10], "text": stories.text_of(state["items"][u])}
+            for u in chunk]}, ensure_ascii=False)
+        try:
+            answer, _ = ask(EPISODE_ASSIGN_PROMPT, content, EPISODE_ASSIGN_SCHEMA, EPISODE_EFFORT)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Сюжеты: эпизоды {sid} — пачка не отнесена: {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
+            return {}
+        out = {}
+        for x in answer["a"]:
+            n = x["id"][1:]
+            if n.isdigit() and int(n) in known:
+                out[int(n)] = x["e"] if x["e"] in ids else "new"
+        return out
+
+    chunks = [urls[k:k + EPISODE_CHUNK] for k in range(0, len(urls), EPISODE_CHUNK)]
+    got = {}
+    with ThreadPoolExecutor(max(1, min(workers, len(chunks)))) as pool:
+        for part in pool.map(one, chunks):
+            got.update(part)
+    return got
 
 
 def name_episodes(state: dict, vectors: dict, ask, sids: list[str]) -> int:
-    """Эпизоды больших тем страницы (EPISODES_FROM): тем, у которых их ещё нет или которые выросли в EPISODES_REDO
-    раза, — группы заново и названия от модели, по запросу на тему. Возвращает, скольких спросили."""
+    """Эпизоды больших тем страницы (EPISODES_FROM). Заново (plan_episodes и все новости — assign_episodes) — если
+    эпизодов ещё нет, они старого вида (k-means до 08.12), тема выросла в EPISODES_REDO раза или новостей «ни к
+    одному» набралось EPISODE_NEW; иначе к эпизодам относятся только новые новости. Возвращает, сколько тем делили заново."""
     store = state.setdefault("episodes", {})
-    asked = 0
+    redone = 0
     for sid in sids:
         urls = state["stories"][sid]["urls"]
-        if len(urls) < EPISODES_FROM or sid in store and len(urls) < store[sid]["size"] * EPISODES_REDO:
+        if len(urls) < EPISODES_FROM:
             continue
-        groups = sorted(clusters(vectors, urls), key=lambda g: sorted(_when(state, u) for u in g)[len(g) // 2])
-        if not groups:
+        stored = store.get(sid)
+        none = set(stored.get("none", [])) if stored else set()
+        if (not stored or "about" not in stored["eps"][0] or len(urls) >= stored["size"] * EPISODES_REDO
+                or len(none) >= max(EPISODE_NEW[0], EPISODE_NEW[1] * len(urls))):
+            eps = plan_episodes(state, sid, ask)
+            got = assign_episodes(state, sid, eps, urls, ask, EPISODE_WORKERS)
+            store[sid] = {"size": len(urls), "eps": [{**ep, "ns": sorted(n for n, e in got.items() if e == ep["id"])} for ep in eps],
+                          "none": sorted(n for n, e in got.items() if e == "new")}
+            redone += 1
             continue
-        content = json.dumps({"theme": state.get("names", {}).get(sid, ""), "episodes": [
-            {"id": f"E{k}", "count": len(g), "from": min(_when(state, u) for u in g)[:10],
-             "to": max(_when(state, u) for u in g)[:10],
-             "news": sample_of(state, vectors, g)}
-            for k, g in enumerate(groups)]}, ensure_ascii=False)
-        answer, _ = ask(EPISODE_PROMPT, content, EPISODE_SCHEMA)
-        asked += 1
-        named = {x["id"]: x for x in answer["episodes"]}
-        eps = []
-        for k, g in enumerate(groups):
-            x = named.get(f"E{k}", {})
-            head = state["items"][typical_of(vectors, g, 1)[0]] if typical_of(vectors, g, 1) else state["items"][g[0]]
-            eps.append({"ns": sorted(state["items"][u]["n"] for u in g),
-                        "ru": stories.clean_name(x.get("ru", "")) or head["title"],
-                        "sr": stories.clean_name(x.get("sr", "")) or head.get("orig") or head["title"]})
-        store[sid] = {"size": len(urls), "eps": eps}
-    return asked
+        placed = {n for ep in stored["eps"] for n in ep["ns"]} | none
+        late = [u for u in urls if state["items"][u]["n"] not in placed][-EPISODE_CHUNK:]
+        if not late:
+            continue
+        got = assign_episodes(state, sid, stored["eps"], late, ask)
+        for ep in stored["eps"]:
+            ep["ns"] = sorted(set(ep["ns"]) | {n for n, e in got.items() if e == ep["id"]})
+        stored["none"] = sorted(none | {n for n, e in got.items() if e == "new"})
+    return redone
 
 
 def episodes(state: dict, vectors: dict, sid: str) -> list[tuple[dict, list[str]]]:
     """Эпизоды темы для страницы: [(эпизод с ru и sr, его новости)], самые горячие сверху — как темы на главной
     (stories.heat): каждое издание даёт очко за свою последнюю новость в эпизоде, очко вдвое тает за 12 часов. Так
-    наверху то, о чём много изданий пишут сейчас, а одна запоздалая новость старый эпизод не поднимает. По середине
-    времени эпизода порядок выглядел случайным: почти у всех эпизодов s9278 — одни и те же 16.11–22.11. Новость, пришедшая после
-    того, как эпизоды составили, — в эпизод с самыми похожими новостями. Эпизодов нет — []."""
+    наверху то, о чём много изданий пишут сейчас, а одна запоздалая новость старый эпизод не поднимает. Новости ни
+    к одному эпизоду (и ещё не отнесённые) — «Другое», последним. Эпизодов нет — []."""
     stored = state.get("episodes", {}).get(sid)
     urls = state["stories"][sid]["urls"]
     if not stored or len(urls) < EPISODES_FROM:
         return []
     of = {n: k for k, ep in enumerate(stored["eps"]) for n in ep["ns"]}
     members = [[] for _ in stored["eps"]]
-    late = []
+    other = []
     for u in urls:
         k = of.get(state["items"][u]["n"])
-        (members[k] if k is not None else late).append(u)
-    centers = [_unit(np.stack([vectors[u] for u in m if u in vectors]).astype(np.float32).mean(axis=0))
-               if any(u in vectors for u in m) else None for m in members]
-    for u in late:
-        sims = [float(vectors[u] @ c) if c is not None and u in vectors else -9 for c in centers]
-        members[int(np.argmax(sims)) if max(sims) > -9 else max(range(len(members)), key=lambda k: len(members[k]))].append(u)
+        (members[k] if k is not None else other).append(u)
     out = [(ep, sorted(m, key=lambda u: _when(state, u))) for ep, m in zip(stored["eps"], members) if m]
     now = datetime.fromisoformat(state.get("built") or datetime.now(timezone.utc).isoformat())
 
@@ -2296,7 +2341,10 @@ def episodes(state: dict, vectors: dict, sid: str) -> list[tuple[dict, list[str]
         for u in members:
             latest[state["items"][u]["source"]] = max(latest.get(state["items"][u]["source"], ""), _when(state, u))
         return sum(0.5 ** ((now - datetime.fromisoformat(t)) / stories.HEAT_HALF_LIFE) for t in latest.values())
-    return sorted(out, key=lambda em: (hotness(em[1]), _when(state, em[1][-1])), reverse=True)
+    out.sort(key=lambda em: (hotness(em[1]), _when(state, em[1][-1])), reverse=True)
+    if other:
+        out.append((EPISODE_OTHER, sorted(other, key=lambda u: _when(state, u))))
+    return out
 
 
 ARHIV_STYLE = """.dtop{list-style:none;margin:18px 0 0;padding:0;max-width:880px}
