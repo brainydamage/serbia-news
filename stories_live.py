@@ -89,9 +89,14 @@ NOT_RULES = {"LINES_STEP", "MERGE_EVERY"}
 # кандидатов», голосование за границей и т. д. Их собрали командами merge, разложенное остаётся
 # 0603207000 — до 07.12, когда правила тем свели в одно короткое определение, раскладка перестала заводить новую тему
 # «при сомнении» и пошла на medium, а перепроверка — только на слабые join. Разложенное остаётся
+# 24d509c44a — до 07.12, когда склейка перестала держаться за «если сомневаешься — topic» и пошла на high (ASK_AGAIN)
 SAME_RULES = {"93f151fd03", "dfadd2988f", "9e34e14300", "a0cbf341ea", "74b3c97a3d", "37beed8aa5", "842ae523cb",
               "a4183da04a", "ebdeb2625d", "a965920995", "f4bbf5a47d", "2d392b8fc8",
-              "3be278d4b3", "76151dc3dc", "894349fa64", "0603207000"}
+              "3be278d4b3", "76151dc3dc", "894349fa64", "0603207000",
+              "24d509c44a"}
+# прежние отпечатки, после которых склейка забывает, какие пары признала разными (state["checked"]): с 07.12 (24d509c44a)
+# склейка не держится за «если сомневаешься — topic», а прежние «нет» — по старому правилу
+ASK_AGAIN = {"24d509c44a"}
 # сюжет, который не обновлялся дольше, убираем из состояния вместе с его новостями: архив их уже забыл
 # (ARCHIVE_DAYS в build.py — 4 дня), так что заново раскладывать их не придётся
 FORGET = timedelta(days=5)
@@ -590,6 +595,9 @@ def run(archive: dict, sections: dict) -> None:
     client = make_client()
     rebuilt = ""
     if state.get("fingerprint") in SAME_RULES:
+        if state["fingerprint"] in ASK_AGAIN and state["fingerprint"] != fingerprint():
+            # пары, признанные разными по прежним правилам склейки, спрашиваем заново, когда одна из тем вырастет
+            state["checked"] = {}
         state["fingerprint"] = fingerprint()
     if state.get("fingerprint") != fingerprint() or state.get("start") != START:
         rebuilt = "правила изменились" if state.get("start") == START else "новое начало" if state.get("start") else "начало"
