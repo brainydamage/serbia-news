@@ -921,7 +921,9 @@ async function addStoryCommands(env, commands, messageId) {
     const text = `{\n  "commands": [\n${kept.map(c => `    ${JSON.stringify(c)}`).join(",\n")}\n  ]\n}\n`;
     const label = commands.map(c => c.do === "move" ? `move ${[c.news].flat().join(" ")} → ${c.to}` : c.do === "split" ? `split ${c.parts.join(" ")}`
       : c.do === "fix" ? `fix ${c.day} ${c.which === "sure" ? "все уверенные" : "находка " + c.which}`
-      : c.do === "merge" ? `merge ${c.story} → ${c.to}` : `unmerge ${c.story}`);
+      : c.do === "merge" ? `merge ${c.story} → ${c.to}`
+      : c.do === "rename" ? (c.name ? `rename ${c.story} → «${c.name}»` : `rename ${c.story} — название даст модель`)
+      : `unmerge ${c.story}`);
     const saved = await fetch(api, {
       method: "PUT", headers,
       body: JSON.stringify({ message: `Stories from Telegram: ${label.join(", ")}`.slice(0, 200), content: toBase64(text), sha, branch: "main" }),
