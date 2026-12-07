@@ -1026,6 +1026,11 @@ def write_pages(data: dict) -> None:
     hub_links = "".join(f'<xhtml:link rel="alternate" hreflang="{l}" href="{SITE_URL}/{p}"/>' for l, p in hubs.items())
     urls += "".join(f"<url><loc>{SITE_URL}/{p}</loc><lastmod>{lastmod}</lastmod><changefreq>hourly</changefreq>{hub_links}</url>"
                     for p in hubs.values())
+    # архив тем по дням (stories_live.py): адреса вечные
+    arhiv = {"sr": "sr/arhiv/", "ru": "ru/arhiv/"}
+    arhiv_links = "".join(f'<xhtml:link rel="alternate" hreflang="{l}" href="{SITE_URL}/{p}"/>' for l, p in arhiv.items())
+    urls += "".join(f"<url><loc>{SITE_URL}/{p}</loc><lastmod>{lastmod}</lastmod><changefreq>daily</changefreq>{arhiv_links}</url>"
+                    for p in arhiv.values())
     (OUT_DIR / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">'

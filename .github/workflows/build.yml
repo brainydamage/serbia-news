@@ -28,7 +28,8 @@ on:
 
 permissions:
   actions: read
-  contents: read
+  # write — для ветки arhiv (архив тем, шаг «Save theme archive»); main сборка не трогает
+  contents: write
   pages: write
   id-token: write
 
@@ -46,6 +47,13 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+
+      # архив тем (stories_live.py): ушедшие из новостей темы и топ каждого дня — в ветке arhiv. Сборка дописывает
+      # её в папке arhiv/ и коммитит (Save theme archive); на сайт она идёт как /arhiv/
+      - uses: actions/checkout@v7
+        with:
+          ref: arhiv
+          path: arhiv
 
       - uses: actions/setup-python@v7
         with:
@@ -111,6 +119,17 @@ jobs:
           DAILY_DAY: ${{ inputs.daily_day }}
           DAILY_TO: ${{ inputs.daily_to }}
           DAILY_REASK: ${{ inputs.daily_reask }}
+
+      # до сохранения кэша сюжетов: не запушилось — шаг падает, состояние не сохраняется, и следующая сборка
+      # заморозит те же темы заново. Ветку пишет только эта сборка (concurrency), но на всякий случай — rebase
+      - name: Save theme archive
+        working-directory: arhiv
+        run: |
+          git add -A
+          if git diff --cached --quiet; then echo "архив тем: без изменений"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Архив тем: $(git diff --cached --name-only | wc -l | tr -d ' ') файлов"
+          git push -q origin HEAD:arhiv || { git pull -q --rebase origin arhiv && git push -q origin HEAD:arhiv; }
 
       - name: Save data
         uses: actions/cache/save@v4

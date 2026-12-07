@@ -11,3 +11,6 @@ audit_terms.json
 worker/.dev.vars
 worker/.wrangler/
 worker/node_modules/
+
+# архив тем — ветка arhiv, в сборке её checkout (build.yml)
+arhiv/

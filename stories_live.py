@@ -375,7 +375,8 @@ def step_of(system: str) -> str:
     return {stories.SYSTEM_PROMPT: "раскладка", stories.RECHECK_PROMPT: "перепроверка", stories.MERGE_PROMPT: "склейка",
             stories.LINES_PROMPT: "деление", NAME_PROMPT: "имена", stories.CARD_PROMPT: "карточки",
             stories_audit.AUDIT_PROMPT: "аудит", stories_audit.PARTS_PROMPT: "аудит", stories_audit.PLACE_PROMPT: "аудит",
-            stories_audit.ADVICE_PROMPT: "аудит", SR_HEAD_PROMPT: "заголовки sr", SLUG_PROMPT: "адреса", EPISODE_PROMPT: "эпизоды"}.get(system, "другое")
+            stories_audit.ADVICE_PROMPT: "аудит", SR_HEAD_PROMPT: "заголовки sr", SLUG_PROMPT: "адреса", EPISODE_PROMPT: "эпизоды",
+            SUMMARY_PROMPT: "итоги"}.get(system, "другое")
 
 
 def spender(state: dict, day: str):
@@ -617,6 +618,11 @@ def run(archive: dict, sections: dict) -> None:
     if state.get("fingerprint") != fingerprint() or state.get("start") != START:
         rebuilt = "правила изменились" if state.get("start") == START else "новое начало" if state.get("start") else "начало"
         cancel(client, state)
+        try:  # темы прежней раскладки — в архив: их адреса не должны пропасть
+            archive_gone(state, vectors, ask_with_spending(client, spender(
+                state, datetime.fromisoformat(now).astimezone(LOCAL_TZ).date().isoformat())), now, everything=True)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
         # номера новостей и сюжетов дальше растут, а не начинаются заново: старый №1234 из Telegram не попадёт в другую
         # новость. Применённые команды заново не применяем: к новой раскладке они могут не подходить
         keep = {k: state[k] for k in ("spent", "next_n", "next_id", "commands_done", "commands") if k in state}
@@ -689,6 +695,8 @@ def run(archive: dict, sections: dict) -> None:
     # сюжеты, которые сейчас в топе, — для вечерней проверки и деления: на отдельные события проверяем только топ
     # (сюжеты за день, хоть раз бывшие в нём), остальные читатель почти не открывает
     cutoff = (datetime.fromisoformat(now) - PAGE_WINDOW).isoformat()
+    if days := freeze_days(state, day):  # топ вчерашнего дня — в архив, пока note_top его не забыл
+        print(f"Сюжеты: темы дня в архиве — {days} дн.", file=sys.stderr)
     stories_audit.note_top(state, day, {sid: heat(state, sid, now) for sid, s in state["stories"].items()
                                         if s["updated"] >= cutoff and stories.visible(state, sid)})
     top = set(state["top"][day])
@@ -740,6 +748,13 @@ def run(archive: dict, sections: dict) -> None:
                      "merges": [[m["keep"], m["gone"]] for m in state.get("merges", [])[merges:]],
                      "lines": [checked, found],
                      "usd": round(state.get("spent", {}).get(day, {}).get("usd", 0) - usd, 4)}
+    try:  # до forget_old: ей нужны новости уходящих тем
+        frozen, moved = archive_gone(state, vectors, ask, now)
+        if frozen or moved:
+            print(f"Сюжеты: в архив — {frozen} тем, перенаправлений со склеенных — {moved}", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 — не вышло: темы забудутся без архива, ссылки на них — 404
+        traceback.print_exc()
+        print(f"Сюжеты: архив тем не записан — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
     forget_old(state, vectors, now)
     state["spent"] = {d: s for d, s in sorted(state.get("spent", {}).items())[-SPENT_DAYS:]}
     state["built"] = now
@@ -753,6 +768,7 @@ def run(archive: dict, sections: dict) -> None:
     except Exception as exc:  # noqa: BLE001 — без слова адрес темы остаётся sNNN, в следующую сборку попробуем снова
         traceback.print_exc()
         print(f"Сюжеты: адреса тем не придуманы — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
+    remember_paged(state, vectors, now)
     # сводка за сутки в @vestomat_daily — вечером, раз в день (daily.py); до сохранения: отметка «отправлено» — в состоянии
     daily.post(state, vectors, now, LOCAL_TZ, spend)
     # срочное в @vestomat_live — каждую сборку, если тема резко пошла и модель сочла её срочной (live.py)
@@ -1364,12 +1380,161 @@ def name_slugs(state: dict, vectors: dict, ask) -> int:
     for sid in todo:
         base = asked.get(sid) or clean_slug(" ".join(titles[sid].split()[:5])) or sid
         slug, n = base, 2
-        while slug in used:
+        # адрес ушедшей в архив темы не переходит к новой: ссылка на старую тему вела бы на новую
+        while slug in used or (ARHIV_DIR / "t" / f"{slug}.json").exists():
             slug, n = f"{base}-{n}", n + 1
         slugs[sid] = slug
         used.add(slug)
     state["slugs"] = {sid: sl for sid, sl in slugs.items() if sid in state["stories"]}
     return len(todo)
+
+
+# Архив тем (с 07.12): ссылка на тему вечная. Страница темы есть, только пока тема в топе (SHOW_TOP), а через FORGET
+# без новостей тема уходит из состояния. Поэтому у каждой темы, побывавшей в топе (state["paged"]), есть запись
+# /arhiv/t/<адрес>.json: пока тема жива — из состояния каждую сборку (в site, не в ветку), а когда уходит — замороженная,
+# с итогом от модели, в ветке arhiv (в сборке — папка ARHIV_DIR, коммитит её build.yml). Тема, влитая в другую, —
+# запись-перенаправление {"to": куда}. 404.html со старого /ru/plot/<адрес>/ ведёт на ту же тему: страница темы, если
+# она снова в топе, иначе — архивная страница /ru/arhiv/tema/#<адрес>. Топ каждого дня — в ветке, dni/<день>.json,
+# страницы дней — /ru/arhiv/<день>/. Адрес архивной темы новой теме не достаётся (name_slugs).
+# Хранится только JSON: страницы тем целиком — 12–25 ГБ в год, больше лимита GitHub Pages (1 ГБ); JSON — 100–200 МБ
+ARHIV_DIR = ROOT / "arhiv"
+ARHIV_SITE = ROOT / "site" / "arhiv"
+ARHIV_NEWS = 24  # сколько заголовков темы видит модель для итога: половина равномерно по времени, половина типичных
+SUMMARY_PROMPT = """Ты пишешь итог темы для архива агрегатора новостей о Сербии. Тема ушла из новостей; читатель откроет её через недели или месяцы и должен за десять секунд понять, что было.
+Вход — JSON: theme — название темы по-русски, from и to — даты первой и последней новости, count — сколько было новостей, news — заголовки и пересказы новостей темы по-русски (часть — самые типичные, часть — равномерно по времени, по порядку).
+Верни:
+- ru — итог по-русски, 1–2 предложения: что произошло и чем кончилось или на чём остановилось к последней новости. Только то, что есть в новостях: без оценок, догадок и общих слов («вызвало широкий резонанс»). Даты — только если они важны для сути;
+- sr — тот же итог по-сербски, латиницей;
+- title_sr — название темы по-сербски, латиницей: точный перевод theme. Имена — в сербском написании (Vučić, Čupić, REM)."""
+SUMMARY_SCHEMA = {
+    "type": "object",
+    "properties": {"ru": {"type": "string"}, "sr": {"type": "string"}, "title_sr": {"type": "string"}},
+    "required": ["ru", "sr", "title_sr"],
+    "additionalProperties": False,
+}
+
+
+def _arhiv_write(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), "utf-8")
+
+
+def arhiv_key(state: dict, sid: str) -> str:
+    """Адрес темы: слово (state["slugs"] или запомненное в paged), пока его нет — sNNN."""
+    return state.get("slugs", {}).get(sid) or state.get("paged", {}).get(sid, {}).get("slug") or sid
+
+
+def theme_record(state: dict, sid: str) -> dict:
+    """Запись темы для архива: названия, даты, дни в топе и новости [время, издание, раздел, по-русски, оригинал, адрес]
+    по времени. Компактно: у большой темы — тысячи новостей."""
+    story, p = state["stories"][sid], state.get("paged", {}).get(sid, {})
+    urls = sorted(story["urls"], key=lambda u: (_when(state, u), state["items"][u]["n"]))
+    news = [[_when(state, u), state["items"][u]["source"], state["items"][u]["section"], state["items"][u]["title"],
+             state["items"][u].get("orig") or "", u] for u in urls]
+    return {"sid": sid, "slug": arhiv_key(state, sid), "ru": state.get("names", {}).get(sid) or p.get("ru") or "",
+            "sr": p.get("sr") or "", "created": story["created"], "updated": story["updated"],
+            "days": p.get("days", []), "news": news}
+
+
+def remember_paged(state: dict, vectors: dict, now: str) -> None:
+    """Темы страницы — в state["paged"]: адрес, названия на двух языках (сербское есть только у тем страницы, sr_heads)
+    и дни, в которые тема была в топе. Каждую сборку, после name_slugs."""
+    paged = state.setdefault("paged", {})
+    day = datetime.fromisoformat(now).astimezone(LOCAL_TZ).date().isoformat()
+    for sid in page_stories(state, now)[0]:
+        ru = headline_of(state, vectors, state["stories"][sid]["urls"])
+        p = paged.setdefault(sid, {"days": []})
+        p.update({"slug": arhiv_key(state, sid), "ru": ru, "sr": state.get("sr_heads", {}).get(ru) or p.get("sr", "")})
+        if day not in p["days"]:
+            p["days"].append(day)
+
+
+def summarize(state: dict, vectors: dict, sid: str, ask) -> dict:
+    """Итог темы от модели (SUMMARY_PROMPT): {"ru", "sr", "title_sr"}. Не вышло — {}: тема уйдёт в архив без итога."""
+    urls = sorted(state["stories"][sid]["urls"], key=lambda u: _when(state, u))
+    spread = urls[::max(len(urls) // (ARHIV_NEWS // 2), 1)][:ARHIV_NEWS // 2]
+    picked = set(typical_of(vectors, urls, ARHIV_NEWS // 2)) | set(spread)
+    content = json.dumps({"theme": state.get("names", {}).get(sid) or state["paged"].get(sid, {}).get("ru", ""),
+                          "from": _when(state, urls[0])[:10], "to": _when(state, urls[-1])[:10], "count": len(urls),
+                          "news": list(dict.fromkeys(stories.text_of(state["items"][u]) for u in urls if u in picked))},
+                         ensure_ascii=False)
+    try:
+        answer, _ = ask(SUMMARY_PROMPT, content, SUMMARY_SCHEMA)
+        return {k: " ".join(str(answer.get(k, "")).split()) for k in ("ru", "sr", "title_sr")}
+    except Exception as exc:  # noqa: BLE001
+        print(f"Сюжеты: итог {sid} для архива не получен — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
+        return {}
+
+
+def archive_gone(state: dict, vectors: dict, ask, now: str, everything: bool = False) -> tuple[int, int]:
+    """Перед forget_old: темы страницы, которые сейчас забудутся, — в архив (ARHIV_DIR/t/) с итогом; влитые в другую —
+    перенаправлением. everything — все темы страницы (раскладка заново: у новых тем будут новые номера). Ветки архива
+    нет (локальный запуск) — ничего не делает: темы помнятся, пока она не появится. Возвращает (заморожено, перенаправлено)."""
+    if not ARHIV_DIR.is_dir():
+        return 0, 0
+    paged = state.setdefault("paged", {})
+    # до архива страницы тем были только у топа: их адреса (slugs) — тоже в архив
+    for sid, slug in state.get("slugs", {}).items():
+        paged.setdefault(sid, {"slug": slug, "ru": state.get("names", {}).get(sid, ""), "sr": "", "days": []})
+    cutoff = (datetime.fromisoformat(now) - FORGET).isoformat()
+    owner = {it["part"]: it["story"] for it in state["items"].values() if it.get("story") and it.get("part")}
+    frozen = moved = 0
+    for sid in list(paged):
+        key = arhiv_key(state, sid)
+        if sid not in state["stories"]:  # влита в другую (её новости там) или убрана целиком
+            keep = owner.get(sid)
+            if keep and keep != sid and keep in state["stories"]:
+                for k in {key, sid}:
+                    _arhiv_write(ARHIV_DIR / "t" / f"{k}.json", {"to": keep})
+                # тема, в которую влили, тоже должна уйти в архив, когда её забудут, — даже если в топе её не было
+                paged.setdefault(keep, {"slug": arhiv_key(state, keep), "ru": state.get("names", {}).get(keep, ""),
+                                        "sr": "", "days": []})
+                moved += 1
+            del paged[sid]
+        elif everything or state["stories"][sid]["updated"] < cutoff:
+            record = theme_record(state, sid)
+            if summary := summarize(state, vectors, sid, ask):
+                record["summary"] = {"ru": summary["ru"], "sr": summary["sr"]}
+                record["sr"] = record["sr"] or summary["title_sr"]
+            record["frozen"] = now
+            _arhiv_write(ARHIV_DIR / "t" / f"{key}.json", record)
+            if key != sid:
+                _arhiv_write(ARHIV_DIR / "t" / f"{sid}.json", {"see": key})
+            del paged[sid]
+            frozen += 1
+    return frozen, moved
+
+
+def day_top(state: dict, day: str) -> list[dict]:
+    """Темы дня: SHOW_TOP самых горячих за день из state["top"][day]. Тема, влитая с тех пор в другую, — той другой;
+    у темы — новости и издания за этот день (по Белграду)."""
+    owner = {it["part"]: it["story"] for it in state["items"].values() if it.get("story") and it.get("part")}
+    heats = {}
+    for sid, h in state.get("top", {}).get(day, {}).items():
+        sid = sid if sid in state["stories"] else owner.get(sid, "")
+        if sid in state["stories"]:
+            heats[sid] = max(heats.get(sid, 0.0), h)
+    out = []
+    for sid in sorted(heats, key=heats.get, reverse=True)[:stories.SHOW_TOP]:
+        mine = [state["items"][u] for u in state["stories"][sid]["urls"]
+                if datetime.fromisoformat(_when(state, u)).astimezone(LOCAL_TZ).date().isoformat() == day]
+        p = state.get("paged", {}).get(sid, {})
+        out.append({"sid": sid, "slug": arhiv_key(state, sid), "ru": state.get("names", {}).get(sid) or p.get("ru", ""),
+                    "sr": p.get("sr", ""), "heat": heats[sid], "news": len(mine), "outlets": len({it["source"] for it in mine})})
+    return out
+
+
+def freeze_days(state: dict, today: str) -> int:
+    """До note_top: топ прошедших дней (state["top"] помнит только сегодня) — в ARHIV_DIR/dni/<день>.json."""
+    if not ARHIV_DIR.is_dir():
+        return 0
+    done = 0
+    for day in sorted(state.get("top", {})):
+        path = ARHIV_DIR / "dni" / f"{day}.json"
+        if day < today and not path.exists():
+            _arhiv_write(path, {"day": day, "themes": day_top(state, day)})
+            done += 1
+    return done
 
 
 # основные стороны в порядке спектра: от критичных к SNS через нейтральные. Место в строке — не ранг: порядок один для
@@ -1903,6 +2068,13 @@ READER = {
         "others": "Ostali mediji:", "nth": "tema dana", "last": "poslednja", "by_time": "Po vremenu",
         "by_side": "Po stranama", "by_ep": "Po događajima", "more": "Još", "less": "Skupi", "prev": "Prethodna tema", "next": "Sledeća tema",
         "none": "Još nema tema.", "min": "min", "h": "h",
+        "arhiv": "Arhiva tema", "arhiv_lead": "Teme dana — svakog dana 30 tema o kojima je pisalo najviše medija",
+        "day_lead": "teme o kojima je pisalo najviše medija", "day_going": "dan još traje, lista se dopunjava",
+        "that_day": "tog dana", "prev_day": "Prethodni dan", "next_day": "Sledeći dan", "to_arhiv": "Arhiva po danima",
+        "in_days": "Među temama dana:", "live": "Tema se još prati, ali trenutno nije među glavnim.",
+        "notfound": "Ove teme nema u arhivi", "notfound_lead": "Možda je adresa netačna. Teme po danima su u arhivi.",
+        "months_nom": ["Januar", "Februar", "Mart", "April", "Maj", "Jun", "Jul", "Avgust", "Septembar", "Oktobar",
+                       "Novembar", "Decembar"],
         "days": ["ponedeljak", "utorak", "sreda", "četvrtak", "petak", "subota", "nedelja"],
         "months": ["januara", "februara", "marta", "aprila", "maja", "juna", "jula", "avgusta", "septembra",
                    "oktobra", "novembra", "decembra"],
@@ -1919,6 +2091,13 @@ READER = {
         "others": "Остальные издания:", "nth": "тема дня", "last": "последняя", "by_time": "По времени",
         "by_side": "По сторонам", "by_ep": "По сюжетам", "more": "Ещё", "less": "Свернуть", "prev": "Предыдущая тема", "next": "Следующая тема",
         "none": "Тем пока нет.", "min": "мин", "h": "ч",
+        "arhiv": "Архив тем", "arhiv_lead": "Темы дня — каждый день 30 тем, о которых писало больше всего изданий",
+        "day_lead": "темы, о которых писало больше всего изданий", "day_going": "день ещё идёт, список пополняется",
+        "that_day": "за день", "prev_day": "Предыдущий день", "next_day": "Следующий день", "to_arhiv": "Архив по дням",
+        "in_days": "В темах дня:", "live": "Тему ещё пишут, но сейчас её нет среди главных.",
+        "notfound": "Такой темы в архиве нет", "notfound_lead": "Возможно, адрес неточный. Темы по дням — в архиве.",
+        "months_nom": ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь",
+                       "Ноябрь", "Декабрь"],
         "days": ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"],
         "months": ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
                    "ноября", "декабря"],
@@ -2050,6 +2229,165 @@ def episodes(state: dict, vectors: dict, sid: str) -> list[tuple[dict, list[str]
     return sorted(out, key=lambda em: (hotness(em[1]), _when(state, em[1][-1])), reverse=True)
 
 
+ARHIV_STYLE = """.dtop{list-style:none;margin:18px 0 0;padding:0;max-width:880px}
+.dtop li{display:flex;gap:10px;padding:12px 0;border-bottom:1.5px solid var(--soft)}
+.dtop .rank{padding-top:1px}.dtop a{font-weight:700;font-size:17px;color:var(--strong);text-decoration:none}
+.dtop a:hover{text-decoration:underline}.dtop .meta{margin:2px 0 0}
+.dlist{list-style:none;margin:0;padding:0;max-width:880px}.dlist li{padding:5px 0}
+.dlist a{font-weight:700;color:var(--strong);text-decoration:none}.dlist a:hover{text-decoration:underline}
+.dlist .first{color:var(--muted);font-size:14px}
+.sum{max-width:880px;font-size:17px;line-height:1.5;margin:10px 0 14px}
+.indays a{color:var(--muted);font-weight:700}
+.to-arhiv{margin:28px 0 0;font-size:14px;font-weight:700}.to-arhiv a{color:var(--muted);text-decoration:none}
+"""
+
+# архивная страница темы — одна на все темы: данные — /arhiv/t/<адрес>.json (archive_gone, write_arhiv), разметка —
+# как у страницы темы (строки «время · издание заголовок», по дням)
+ARHIV_VIEW = r"""<script>
+(async () => {
+const C = /*CFG*/, box = document.getElementById('arh');
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const count = (n, f) => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? f[0] : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? f[1] : f[2]);
+const parts = iso => { const p = {}; new Intl.DateTimeFormat('en-US', {timeZone: 'Europe/Belgrade', year: 'numeric', month: '2-digit',
+  day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short'}).formatToParts(new Date(iso)).forEach(x => p[x.type] = x.value); return p; };
+const wd = {Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6};
+const dayName = p => { const d = C.days[wd[p.weekday]], m = C.months[+p.month - 1]; return d[0].toUpperCase() + d.slice(1) + ', ' + (+p.day) + (C.lang === 'sr' ? '. ' : ' ') + m; };
+const short = iso => { const p = parts(iso); return p.day + '.' + p.month + '.'; };
+document.querySelectorAll('#lang a').forEach(a => a.href = a.getAttribute('href').split('#')[0] + location.hash);
+async function resolve(k) {
+  for (let i = 0; i < 8 && /^[a-z0-9-]+$/.test(k); i++) {
+    let r; try { r = await fetch('/arhiv/t/' + k + '.json'); } catch (e) { return null; }
+    if (!r.ok) return null;
+    const d = await r.json();
+    if (d.to || d.see) { k = d.to || d.see; continue; }
+    return d;
+  }
+  return null;
+}
+const d = await resolve(decodeURIComponent(location.hash.slice(1)));
+if (d && d.page) { location.replace('/' + C.lang + '/plot/' + d.page + '/'); return; }
+if (!d) { box.innerHTML = '<h1>' + esc(C.notfound) + '</h1><p class="lead">' + esc(C.notfound_lead) + '</p><p class="to-arhiv"><a href="/' + C.lang + '/arhiv/">' + esc(C.to_arhiv) + ' →</a></p>'; return; }
+const title = C.lang === 'sr' ? (d.sr || d.ru) : d.ru;
+document.title = title + ' — Vestomat';
+const news = d.news.slice().reverse();
+const outlets = new Set(news.map(n => n[1])).size, wrote = new Set(news.map(n => n[2]));
+const dot = s => '<span class="dot" style="background:var(--c-' + esc(s) + ')"></span>';
+const side = c => wrote.has(c) ? '<span>' + dot(c) + esc(C.camps[c] || c) + '</span>' : '<span class="none">' + dot(c) + esc(C.camps[c] || c) + ': ' + esc(C.silent) + '</span>';
+const sides = C.core.map(side); let pairs = '';
+for (let i = 0; i < sides.length; i += 2) pairs += '<span class="pair">' + sides.slice(i, i + 2).join('') + '</span>';
+const others = [...wrote].filter(c => !C.core.includes(c)).map(c => esc(C.camps[c] || c));
+const first = short(d.news[0][0]), last = short(d.news[d.news.length - 1][0]);
+let html = '<a class="back" href="/' + C.lang + '/arhiv/">← ' + esc(C.arhiv) + '</a><h1>' + esc(title) + '</h1>'
+  + '<p class="meta">' + count(news.length, C.news) + ' · ' + count(outlets, C.outlets) + ' · ' + (first === last ? first : first + '–' + last) + '</p>';
+if (d.summary && d.summary[C.lang]) html += '<p class="sum">' + esc(d.summary[C.lang]) + '</p>';
+else if (d.live) html += '<p class="lead">' + esc(C.live) + '</p>';
+if (d.days && d.days.length) html += '<p class="meta indays">' + esc(C.in_days) + ' ' + d.days.map(x => '<a href="/' + C.lang + '/arhiv/' + x + '/">' + x.slice(8) + '.' + x.slice(5, 7) + '.</a>').join(', ') + '</p>';
+html += '<p class="cov"><span class="what">' + esc(C.wrote) + '</span><span class="sides">' + pairs + '</span>'
+  + (others.length ? '<span class="rest">' + esc(C.others) + ' ' + others.join(' · ') + '</span>' : '') + '</p><div class="narrow">';
+let cur = null;
+for (const [when, source, section, ru, orig, url] of news) {
+  const p = parts(when), day = dayName(p);
+  if (day !== cur) { html += (cur ? '</ul>' : '') + '<h3 class="group">' + esc(day) + '</h3><ul class="items">'; cur = day; }
+  html += '<li class="item" data-s="' + esc(section) + '"><div class="row"><time class="time" datetime="' + esc(when) + '">' + p.hour + ':' + p.minute
+    + '</time><a class="head" href="' + esc(url) + '" target="_blank" rel="noopener"><span class="src">' + dot(section) + esc(source) + '</span>'
+    + esc(C.lang === 'sr' ? (orig || ru) : ru) + '</a></div></li>';
+}
+box.innerHTML = html + (cur ? '</ul>' : '') + '</div>';
+})();
+</script>"""
+
+
+def write_arhiv(state: dict, shown: list[str]) -> list[dict]:
+    """Данные архива для сайта: ветка (ARHIV_DIR) — в site/arhiv/, поверх — записи живых тем, бывших в топе: тема
+    страницы — {"page": адрес} (404.html отправит на её страницу), остальные — целиком, с "live". Возвращает дни
+    для страниц дней: [{"day", "themes"}], последний — сегодняшний, из state["top"]."""
+    import shutil
+
+    if ARHIV_DIR.is_dir():
+        shutil.copytree(ARHIV_DIR, ARHIV_SITE, ignore=shutil.ignore_patterns(".git", "*.md"), dirs_exist_ok=True)
+    on_page = set(shown)
+    for sid in state.get("paged", {}):
+        if sid not in state["stories"]:
+            continue
+        key = arhiv_key(state, sid)
+        _arhiv_write(ARHIV_SITE / "t" / f"{key}.json", {"page": key} if sid in on_page else {**theme_record(state, sid), "live": True})
+        if key != sid:
+            _arhiv_write(ARHIV_SITE / "t" / f"{sid}.json", {"see": key})
+    days = []
+    for path in sorted((ARHIV_DIR / "dni").glob("*.json")) if (ARHIV_DIR / "dni").is_dir() else []:
+        try:
+            days.append(json.loads(path.read_text("utf-8")))
+        except ValueError:
+            continue
+    today = datetime.fromisoformat(state.get("built") or datetime.now(timezone.utc).isoformat()).astimezone(LOCAL_TZ).date().isoformat()
+    if state.get("top", {}).get(today) and not any(d["day"] == today for d in days):
+        days.append({"day": today, "themes": day_top(state, today), "going": True})
+    return days
+
+
+def arhiv_pages(state: dict, lang: str, L: dict, head, script: str, shown: list[str], days: list[dict]) -> None:
+    """/{lang}/arhiv/ — дни по месяцам, /{lang}/arhiv/<день>/ — темы дня, /{lang}/arhiv/tema/ — архивная тема (ARHIV_VIEW).
+    Ссылка темы дня — на её страницу, если тема сейчас в топе, иначе — на архивную."""
+    e = html.escape
+    root = ROOT / "site" / lang / "arhiv"
+    page_slug = {sid: arhiv_key(state, sid) for sid in shown}
+
+    def link(t: dict) -> str:
+        sid = t["sid"] if t["sid"] in state["stories"] else ""
+        return f'/{lang}/plot/{page_slug[sid]}/' if sid in page_slug else f'/{lang}/arhiv/tema/#{t["slug"]}'
+
+    def long_day(day: str) -> str:
+        d = datetime.fromisoformat(day).date()
+        return (f"{L['days'][d.weekday()].capitalize()}, {d.day} {L['months'][d.month - 1]} {d.year}" if lang == "ru" else
+                f"{L['days'][d.weekday()].capitalize()}, {d.day}. {L['months'][d.month - 1]} {d.year}.")
+
+    def name(t: dict) -> str:
+        return (t.get("sr") or t["ru"]) if lang == "sr" else t["ru"]
+
+    for k, d in enumerate(days):
+        items = "".join(
+            f'<li><span class="rank">{n}</span><div><a href="{e(link(t))}">{e(name(t))}</a><p class="meta">'
+            f'{count(t["news"], *L["news"])} · {count(t["outlets"], *L["outlets"])} {L["that_day"]}</p></div></li>'
+            for n, t in enumerate(d["themes"], 1))
+        prev = f'<a href="../{days[k - 1]["day"]}/">← {L["prev_day"]}</a>' if k else "<span></span>"
+        after = f'<a href="../{days[k + 1]["day"]}/">{L["next_day"]} →</a>' if k + 1 < len(days) else "<span></span>"
+        going = f' · {L["day_going"]}' if d.get("going") else ""
+        out = root / d["day"]
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "index.html").write_text(f"""{head(f"{L['title']}: {long_day(d['day'])} — Vestomat", f"{d['day']}/", base="arhiv", index=not d.get("going"))}
+<a class="back" href="/{lang}/arhiv/">← {L["arhiv"]}</a>
+<h1>{L["title"]}</h1>
+<p class="lead">{e(long_day(d["day"]))} · {L["day_lead"]}{going}</p>
+<ol class="dtop">{items}</ol>
+<nav class="nav">{prev}{after}</nav>
+</div>{script}</body></html>""", "utf-8")
+    by_month = {}
+    for d in reversed(days):
+        by_month.setdefault(d["day"][:7], []).append(d)
+    months = "".join(
+        f'<h3 class="group">{L["months_nom"][int(m[5:]) - 1]} {m[:4]}</h3><ul class="dlist">' + "".join(
+            f'<li><a href="{d["day"]}/">{e(long_day(d["day"]).split(", ", 1)[1].rsplit(" ", 1)[0])}, '
+            f'{L["days"][datetime.fromisoformat(d["day"]).weekday()]}</a>'
+            + (f' <span class="first">— {e(name(d["themes"][0]))}</span>' if d["themes"] else "") + '</li>' for d in ds)
+        + '</ul>' for m, ds in by_month.items())
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "index.html").write_text(f"""{head(f"{L['arhiv']} — Vestomat", "", base="arhiv", index=True)}
+<a class="back" href="/{lang}/plot/">← {L["title"]}</a>
+<h1>{L["arhiv"]}</h1>
+<p class="lead">{L["arhiv_lead"]}</p>
+{months or f"<p>{L['none']}</p>"}
+</div>{script}</body></html>""", "utf-8")
+    config = json.loads(SOURCES_FILE.read_text("utf-8"))
+    cfg = {"lang": lang, "news": L["news"], "outlets": L["outlets"], "days": L["days"], "months": L["months"],
+           "core": [c for c in SR_SPECTRUM if any(s["id"] == c for s in config["sections"])],
+           "camps": {s["id"]: s["title"] if lang == "sr" else s.get("title_ru", s["title"]) for s in config["sections"]},
+           **{k: L[k] for k in ("arhiv", "to_arhiv", "notfound", "notfound_lead", "live", "in_days", "wrote", "silent", "others")}}
+    (root / "tema").mkdir(exist_ok=True)
+    (root / "tema" / "index.html").write_text(f"""{head(f"{L['arhiv']} — Vestomat", "tema/", base="arhiv")}
+<div id="arh"></div>
+</div>{ARHIV_VIEW.replace("/*CFG*/", json.dumps(cfg, ensure_ascii=False).replace("</", "<\\/"))}{script}</body></html>""", "utf-8")
+
+
 def write_sr_page(state: dict, vectors: dict, archive: dict) -> None:
     """Темы для читателя: /sr/plot/ и /ru/plot/ (те же сюжеты, порядок и новости, что на /plot/, без служебного) и
     site/themes.json — для вида «Teme / Темы» на главной. Ошибка здесь не роняет сюжеты."""
@@ -2100,6 +2438,11 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
         texts = json.loads(ARTICLES_FILE.read_text("utf-8"))
     except (OSError, ValueError):
         texts = {}
+    try:
+        days = write_arhiv(state, shown)
+    except Exception:  # noqa: BLE001 — без архива страницы тем всё равно нужны
+        traceback.print_exc()
+        days = None
     for lang, L in READER.items():
         camp_names = {s["id"]: s["title"] if lang == "sr" else s.get("title_ru", s["title"]) for s in config["sections"]}
 
@@ -2138,13 +2481,14 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
             return f"{L['days'][d.weekday()].capitalize()}, {d.day} {L['months'][d.month - 1]}" if lang == "ru" else \
                 f"{L['days'][d.weekday()].capitalize()}, {d.day}. {L['months'][d.month - 1]}"
 
-        def head(title: str, here: str, og: str = "") -> str:
+        def head(title: str, here: str, og: str = "", base: str = "plot", index: bool | None = None) -> str:
             """Шапка — как на главной: иконка и название сайта, язык, вид («Темы» выбран). here — путь этой страницы
-            внутри /{lang}/plot/, переключатель языка ведёт на ту же страницу другого языка"""
+            внутри /{lang}/{base}/, переключатель языка ведёт на ту же страницу другого языка. index — пускать ли
+            поисковики (по умолчанию — только на хаб, here пустой)"""
             home = L["home"]
             views = "".join(f'<a href="{home}#{hash_}"{" aria-current=\"page\"" if hash_ == "teme" else ""}>{e(name)}</a>'
                             for hash_, name in zip(("mediji", "lenta", "teme"), L["views"]))
-            langs = "".join(f'<a href="/{code}/plot/{here}"{" aria-current=\"page\"" if code == lang else ""}>'
+            langs = "".join(f'<a href="/{code}/{base}/{here}"{" aria-current=\"page\"" if code == lang else ""}>'
                             f'<span class="full">{e(name)}</span><span class="short">{code.upper()}</span></a>'
                             for code, name in zip(("sr", "ru"), L["lang_names"]))
             # алфавит — только по-сербски, как на главной; по-русски он невидим, но держит место — кнопки там же
@@ -2161,8 +2505,8 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
                     f'<button class="search-clear" id="q-clear" type="button" hidden>×</button></span></div></div></div></header>'
                     f'<button class="to-top" id="to-top" type="button" hidden title="{L["to_top"]}" aria-label="{L["to_top"]}">↑</button>')
             # в поиске — только хабы /sr/plot/ и /ru/plot/: адрес вечный, а страница темы пропадает (404), когда тема уходит
-            robots = ("" if not here else '<meta name="robots" content="noindex,nofollow">') + og
-            return SR_HEAD.format(title=e(title), style=plate_css + share_css + SR_STYLE, lang=L["html_lang"], site=site, robots=robots)
+            robots = ("" if (not here if index is None else index) else '<meta name="robots" content="noindex,nofollow">') + og
+            return SR_HEAD.format(title=e(title), style=plate_css + share_css + SR_STYLE + ARHIV_STYLE, lang=L["html_lang"], site=site, robots=robots)
 
         script = (SR_SCRIPT.replace("MIN", L["min"]).replace("HOURS", L["h"])
                   + HEADER_SCRIPT.replace("/*CFG*/", json.dumps({"lang": lang, **L["info"]}, ensure_ascii=False)))
@@ -2309,6 +2653,7 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
 <h1>{L["title"]}</h1>
 <p class="lead">{L["lead"]} · {L["updated"]} {local(now, "%d.%m.")} {L["at"]} {local(now, "%H:%M")}</p>
 {"".join(cards) or f"<p>{L['none']}</p>"}
+<p class="to-arhiv"><a href="/{lang}/arhiv/">{L["to_arhiv"]} →</a></p>
 </div>{script}</body></html>"""
         L["dir"].mkdir(parents=True, exist_ok=True)
         with_plate = lambda text: text.replace("</body>", plate(text) + "</body>")  # noqa: E731
@@ -2325,6 +2670,12 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
                     f'<link rel="canonical" href="{target}"><meta http-equiv="refresh" content="0;url={target}"></head>'
                     f'<body><a href="{target}">{e(title)}</a>'
                     f'<script>location.replace({json.dumps(target)} + location.search + location.hash)</script></body></html>', "utf-8")
+        if days is not None:
+            try:
+                arhiv_pages(state, lang, L, head, script, shown, days)
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+                print("Сюжеты: страницы архива не обновились", file=sys.stderr)
     THEMES_FILE.write_text(json.dumps({"built": now, "stories": stories_data}, ensure_ascii=False), "utf-8")
 
 

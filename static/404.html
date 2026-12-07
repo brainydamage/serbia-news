@@ -34,15 +34,15 @@ p{margin:0 0 22px}
 <section class="lang" id="ru" lang="ru">
 <div class="code">404</div>
 <h1>Такой страницы нет</h1>
-<p>Если это ссылка на тему, она, скорее всего, уже ушла из топа: темы остаются на сайте, пока о них пишут. Актуальные — на странице тем.</p>
-<div class="btns"><a class="main" href="/ru/plot/">Актуальные темы</a><a href="/ru/">На главную</a></div>
+<p>Если это ссылка на тему, ищите её в архиве: там темы каждого дня. Актуальные — на странице тем.</p>
+<div class="btns"><a class="main" href="/ru/plot/">Актуальные темы</a><a href="/ru/arhiv/">Архив тем</a><a href="/ru/">На главную</a></div>
 </section>
 
 <section class="lang" id="sr" lang="sr-Latn">
 <div class="code">404</div>
 <h1>Ova stranica ne postoji</h1>
-<p>Ako je ovo veza ka temi, verovatno više nije među glavnim: teme ostaju na sajtu dok se o njima piše. Aktuelne su na stranici tema.</p>
-<div class="btns"><a class="main" href="/sr/plot/">Aktuelne teme</a><a href="/">Na početnu</a></div>
+<p>Ako je ovo veza ka temi, potražite je u arhivi: tamo su teme svakog dana. Aktuelne su na stranici tema.</p>
+<div class="btns"><a class="main" href="/sr/plot/">Aktuelne teme</a><a href="/sr/arhiv/">Arhiva tema</a><a href="/">Na početnu</a></div>
 </section>
 </main>
 <script>
@@ -54,6 +54,26 @@ p{margin:0 0 22px}
   document.getElementById(drop).hidden = true;
   document.documentElement.lang = keep === 'sr' ? 'sr-Latn' : 'ru';
   document.title = '404 — Vestomat';
+})();
+// Ссылка на тему (/ru/plot/<адрес>/), которой уже нет на странице тем: тема ушла из топа, её влили в другую или
+// она в архиве. Запись темы — /arhiv/t/<адрес>.json (stories_live.py): {"to"/"see": куда дальше}, {"page": адрес} —
+// тема снова в топе, иначе — сама тема для архивной страницы. Записи нет — остаётся эта страница
+(async function () {
+  var m = location.pathname.match(/^\/(ru|sr)\/plot\/([a-z0-9-]+)\/?$/);
+  if (!m) return;
+  var main = document.querySelector('main'), key = m[2];
+  main.style.visibility = 'hidden';
+  try {
+    for (var i = 0; i < 8; i++) {
+      var r = await fetch('/arhiv/t/' + key + '.json');
+      if (!r.ok) break;
+      var d = await r.json();
+      if (d.to || d.see) { key = d.to || d.see; continue; }
+      location.replace(d.page ? '/' + m[1] + '/plot/' + d.page + '/' : '/' + m[1] + '/arhiv/tema/#' + key);
+      return;
+    }
+  } catch (e) {}
+  main.style.visibility = '';
 })();
 </script>
 </body>
