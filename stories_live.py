@@ -2299,12 +2299,15 @@ def name_episodes(state: dict, vectors: dict, ask, sids: list[str]) -> int:
             continue
         stored = store.get(sid)
         none = set(stored.get("none", [])) if stored else set()
+        # «ни к одному» считаем только с прошлой сборки эпизодов: сразу после неё их бывает 4% (104 в теме выборов),
+        # и порог заставлял бы делить заново каждую сборку
         if (not stored or "about" not in stored["eps"][0] or len(urls) >= stored["size"] * EPISODES_REDO
-                or len(none) >= max(EPISODE_NEW[0], EPISODE_NEW[1] * len(urls))):
+                or len(none) - stored.get("none_at", len(none)) >= max(EPISODE_NEW[0], EPISODE_NEW[1] * len(urls))):
             eps = plan_episodes(state, sid, ask)
             got = assign_episodes(state, sid, eps, urls, ask, EPISODE_WORKERS)
             store[sid] = {"size": len(urls), "eps": [{**ep, "ns": sorted(n for n, e in got.items() if e == ep["id"])} for ep in eps],
                           "none": sorted(n for n, e in got.items() if e == "new")}
+            store[sid]["none_at"] = len(store[sid]["none"])
             redone += 1
             continue
         placed = {n for ep in stored["eps"] for n in ep["ns"]} | none
