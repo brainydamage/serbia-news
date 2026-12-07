@@ -231,6 +231,7 @@ def forget_old(state: dict, vectors: dict, now: str) -> None:
                       for sid, name in state.get("names", {}).items() if sid in state["stories"]}
     state["named_at"] = {sid: n for sid, n in state.get("named_at", {}).items() if sid in state["stories"]}
     state["named_t"] = {sid: t for sid, t in state.get("named_t", {}).items() if sid in state["stories"]}
+    state["pinned"] = {sid: n for sid, n in state.get("pinned", {}).items() if sid in state["stories"]}
     state["episodes"] = {sid: ep for sid, ep in state.get("episodes", {}).items() if sid in state["stories"]}
     state.pop("names_whole", None)  # прежняя разовая чистка обрезанных имён; теперь имена обновляются, когда сюжет вырос
     state["lines"] = {sid: v for sid, v in state.get("lines", {}).items() if sid in state["stories"]}
@@ -317,8 +318,21 @@ def _apply(state: dict, vectors: dict, now: str, c: dict, by_n: dict) -> str:
     if c["do"] == "rename":  # назвать тему заново в этой же сборке, не дожидаясь NAME_EVERY и NAME_NEW
         if c["story"] not in stories_:
             raise ValueError(f"сюжета {c['story']} нет")
+        if c.get("name", "").strip():
+            # название вручную — закреплено: модель его больше не меняет, пока rename без названия не вернёт ей тему.
+            # 07.12 s21607 (встречи Чупича с послами Катара, США и Израиля) модель дважды назвала «Встречи Чупича
+            # с поверенным в делах США» — по свежим новостям, а их больше всего о США
+            name = stories.clean_name(c["name"])
+            if state.get("names", {}).get(c["story"]) != name and not is_big(state, c["story"]):
+                state.get("cards", {}).pop(c["story"], None)
+            state.setdefault("names", {})[c["story"]] = name
+            state.setdefault("pinned", {})[c["story"]] = name
+            state.setdefault("named_t", {})[c["story"]] = now
+            state.setdefault("named_at", {})[c["story"]] = len(stories_[c["story"]]["urls"])
+            return f"{c['story']} назван «{name}» и закреплён (вернуть модели — rename без названия)"
         # прежнее название модель видит и может оставить. 30.11 s16649 назвали «Отставка депутата Деяна Бодироги»
         # за час до того, как комитет принял отставки ещё троих, и следующее название было бы лишь через 4 часа
+        state.get("pinned", {}).pop(c["story"], None)
         state.setdefault("named_t", {})[c["story"]] = ""
         state.setdefault("named_at", {})[c["story"]] = 0
         return f"{c['story']} будет назван заново (сейчас «{state.get('names', {}).get(c['story'], '—')}»)"
@@ -530,7 +544,8 @@ def name_stories(state: dict, vectors: dict, ask, now: str) -> int:
     named_at = state.setdefault("named_at", {})  # тема → сколько в ней было новостей, когда её назвали
     named_t = state.setdefault("named_t", {})  # тема → когда её назвали
     due = (datetime.fromisoformat(now) - NAME_EVERY).isoformat()
-    todo = [sid for sid, story in state["stories"].items() if stories.visible(state, sid)
+    pinned = state.get("pinned", {})  # названные вручную (rename с названием) — не трогаем
+    todo = [sid for sid, story in state["stories"].items() if stories.visible(state, sid) and sid not in pinned
             and (sid not in names or named_t.get(sid, "") <= due and len(story["urls"]) >= named_at.get(sid, 0) + NAME_NEW)]
     for start in range(0, len(todo), NAME_BATCH):
         chunk = todo[start:start + NAME_BATCH]
@@ -1119,6 +1134,7 @@ def write_page(state: dict, vectors: dict, sections: dict, error: str = "") -> N
         args = {"move": lambda: f"{' '.join(map(str, c['news'])) if isinstance(c['news'], list) else c['news']} {c['to']}",
                 "split": lambda: " ".join(c["parts"]), "unmerge": lambda: c["story"],
                 "merge": lambda: f"{c['story']} {c['to']}",
+                "rename": lambda: f"{c['story']} {c.get('name', '')}".strip(),
                 "fix": lambda: f"{c['day']} {c['which']} (кнопка отчёта)"}.get(c["do"], lambda: "")()
         return f"<li>{e(local_time(c['applied']))} · /{e(c['do'])} {e(args)} — {e(c['result'])}</li>"
 

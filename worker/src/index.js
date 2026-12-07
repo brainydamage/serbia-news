@@ -108,6 +108,8 @@ const GLOSSARY_HELP = [
   "/split s191 s298 — части s191 и s298 в отдельный сюжет",
   "/unmerge s102 — отменить склейку: s102 снова отдельный сюжет",
   "/merge s12970 s13840 — склеить: тема s12970 целиком в s13840 (отменить — /unmerge s12970)",
+  "/rename s21607 Встречи Чупича с послами — своё название теме, модель его больше не меняет",
+  "/rename s21607 — вернуть название модели: назовёт заново в ближайшей сборке",
   "", "/silent — какие ленты сейчас числятся молчащими или не открываются",
 ].join("\n");
 
@@ -839,6 +841,9 @@ async function telegramUpdate(request, env) {
 // «/move 1234 s471», «/move №1234 new», «/move 1234 1240 new» (вместе), «/split s191 s298», «/unmerge s102», «/merge s1 s2»; в группе Telegram дописывает к команде
 // @имя_бота — его отбрасываем. Не команда сюжетам — null
 function storyCommand(line) {
+  // «/rename s21607» — назвать тему заново моделью; «/rename s21607 Встречи Чупича с послами» — своё название, закреплённое
+  const rename = line.replace(/^(\/\w+)@\w+/, "$1").match(/^\/rename\s+(s\d+)(?:\s+(.+))?$/s);
+  if (rename) return rename[2]?.trim() ? { do: "rename", story: rename[1], name: rename[2].trim() } : { do: "rename", story: rename[1] };
   const [head, ...args] = line.replace(/^(\/\w+)@\w+/, "$1").split(/[\s,]+/);
   const story = /^s\d+$/;
   const to = args.at(-1), numbers = args.slice(0, -1);
@@ -849,7 +854,7 @@ function storyCommand(line) {
   if (head === "/split" && args.length && args.every(a => story.test(a))) return { do: "split", parts: args };
   if (head === "/unmerge" && args.length === 1 && story.test(args[0])) return { do: "unmerge", story: args[0] };
   if (head === "/merge" && args.length === 2 && args.every(a => story.test(a))) return { do: "merge", story: args[0], to: args[1] };
-  return head.startsWith("/") && ["/move", "/split", "/unmerge", "/merge"].includes(head) ? { do: "bad" } : null;
+  return head.startsWith("/") && ["/move", "/split", "/unmerge", "/merge", "/rename"].includes(head) ? { do: "bad" } : null;
 }
 
 // кнопка под отчётом проверки сюжетов: «fix:2026-11-14:7» — убрать находку 7 («:s» в конце — она уверенная),
