@@ -38,12 +38,15 @@ NAMES = {
     "Jovo Bakić": r"jov\w*\s+baki|јов\w*\s+баки|йов\w*\s+бакич",
     "Aleksandra Štimac": r"aleksandr\w*\s+štimac|александр\w*\s+штимац",
 }
-# фамилия без имени — тоже он, если в тексте нет тёзки: в статье имя часто только в первом упоминании, а в заголовке его
-# нет вовсе («Gašić o lobiranju»)
+# фамилия без имени — тоже он, если в тексте нет известного тёзки и речь о выборе премьера (CONTEXT): в статье имя часто
+# только в первом упоминании, а в заголовке его нет вовсе («Gašić o lobiranju»). Без CONTEXT 07.12 за Югослава сошёл
+# Марко Гашич, председатель общины Инджия, арестованный и ушедший в отставку
 SURNAMES = {
-    "Jugoslav Gašić": (r"\bgaši[ćc]|\bгашић|\bгашич", r"bratislav|братислав"),
-    "Ilija Srdanović": (r"\bsrdanovi|\bсрданови", r"(?!)"),  # фамилия редкая, тёзок нет
+    "Jugoslav Gašić": (r"\bgaši[ćc]|\bгашић|\bгашич", r"bratislav|братислав|marko\s+gaši|марко\s+гаши|inđij|indjij|инђиј|инджи"),
+    "Ilija Srdanović": (r"\bsrdanovi|\bсрданови", r"(?!)"),
 }
+CONTEXT = re.compile(r"premijer|mandatar|predsedni\w*\s+vlade|plenum|премијер|мандатар|пленум|премьер|студент|student",
+                     re.IGNORECASE)
 NAME_RES = {name: re.compile(rx, re.IGNORECASE) for name, rx in NAMES.items()}
 SURNAME_RES = {name: (re.compile(rx, re.IGNORECASE), re.compile(ex, re.IGNORECASE)) for name, (rx, ex) in SURNAMES.items()}
 # кандидат — вместе с премьерством: премьер, мандатар, председатель правительства. Не «влада» и не «министр»: так 05.12
@@ -67,7 +70,9 @@ def text_of(entry: dict) -> str:
 def mentions(text: str) -> list[str]:
     """Кандидаты с рынка, о которых новость (имена как на Polymarket)."""
     found = [name for name, rx in NAME_RES.items() if rx.search(text)]
-    found += [name for name, (rx, ex) in SURNAME_RES.items() if name not in found and rx.search(text) and not ex.search(text)]
+    if CONTEXT.search(text):
+        found += [name for name, (rx, ex) in SURNAME_RES.items()
+                  if name not in found and rx.search(text) and not ex.search(text)]
     return found
 
 
