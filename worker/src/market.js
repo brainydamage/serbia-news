@@ -2,6 +2,8 @@
 // Каждые 2 минуты (cron в wrangler.toml → scheduled) присылает в Telegram:
 //   👤 сделки опытных игроков (WATCH: кошельки с лучшим результатом на сербских рынках, отбор 03.12.2026) по любому
 //      кандидату, «Да» и «Нет», покупки и продажи; меньше MIN_WATCH_USD за раз — нет;
+//   🕵️ сделки возможных инсайдеров (INSIDERS: новые кошельки, дёшево купившие кандидата перед его скачком) — от SMALL_USD:
+//      ставят они по $60–600, и важен как раз новый вход;
 //   💰 крупные сделки кого угодно — от BIG_USD;
 //   📈 / 📉 цена «Да» кандидата сдвинулась за час на JUMP (дешёвые, до 10¢, — ещё и вдвое, но не меньше чем на JUMP_CHEAP);
 //      по каждому кандидату не чаще раза в JUMP_COOLDOWN;
@@ -40,6 +42,16 @@ export const WATCH = {
   rangic: "0x9c8219755968955b0518d52cfe5d4380a772a6c1", // самый крупный держатель «Да» Шошкичу (14k долей по 39¢)
 };
 
+// возможные инсайдеры (отбор 08.12.2026): кошелёк с одной-двумя ставками, вход за часы или дни до скачка цены. Доказательства
+// нет — тех, кто так же рано вошёл и не угадал, в топе держателей не видно; но новый вход такого кошелька стоит видеть сразу
+export const INSIDERS = {
+  awkwardwalrus9267: "0x94308bdd2d8dfbc31389cd21d865c268969a984f", // создан 06.12, «Да» Шошкичу по 13¢ в 21:27 — за полчаса до 14→34¢
+  "Horrible-Writing": "0x3578012406580a1cb6018df5c7ec8943b9d831e4", // создан 04.12, «Да» Шошкичу по 8–12¢ на дне, за 2 дня до скачка
+  Remigrationist: "0xa34744c19eaeface3866faf8d8d02f895b98bc9e", // создан 05.12, «Да» Шошкичу по 21¢ и Спасоевич Бркич
+  Najni: "0x145b3509dea2102f6ac87008dc4d95b8e078ef11", // 02.12 «Да» Василевич-Благоевич по 3¢, за сутки до 2→25¢
+  Jvgysk: "0x9e4d43a2166fb8759c658c38b6f03c3060e10d2f", // Милутинович по 3¢ → продал по 34¢; с 07.12 набирает «Да» Гашичу
+};
+
 const MIN_WATCH_USD = 100; // игроки из списка: меньше за запуск — не шлём (по своим кандидатам — от SMALL_USD)
 const SMALL_USD = 20;
 const SURE = 0.95; // сделки по 95¢ и дороже — «почти наверняка» (НЕТ Вучичу по 98¢): о шансах кандидата ничего не говорят
@@ -57,21 +69,27 @@ const FOCUS_BIG = 200; // и чужие сделки от $200
 const FOCUS_NEWS_HOURS = 12; // к скачку — новости о кандидате за столько часов
 const MAX_MESSAGES = 8; // сколько последних сделок помним, чтобы не прислать дважды
 
-const NAMES = Object.fromEntries(Object.entries(WATCH).map(([nick, w]) => [w, nick]));
+const PLAYERS = [...Object.entries(WATCH).map(([nick, w]) => ({ nick, w, insider: false })),
+  ...Object.entries(INSIDERS).map(([nick, w]) => ({ nick, w, insider: true }))];
+const NAMES = Object.fromEntries(PLAYERS.map(({ nick, w }) => [w, nick]));
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // data-api отвечает 429, если спрашивать часто: адреса Cloudflare у него общие с чужими worker. 04.12 так пропали позиции в
 // /poly и сделки в cron — поэтому один повтор с паузой, а запросы к data-api — по одному (serial). Больше повторов нельзя:
-// на бесплатном тарифе за запуск — не больше 50 запросов наружу, а у cron их и так ~35.
+// на бесплатном тарифе за запуск — не больше 50 запросов наружу: у cron без повторов их до ~43 (gamma, 18 игроков, лента,
+// до 13 историй цен, до 8 сообщений), поэтому повторяем, только пока запросов меньше RETRY_UNTIL.
 // 451 — Polymarket не пускает из страны, где Cloudflare запустил cron (место каждый раз своё, 04.12 так был примерно
 // каждый четвёртый запуск): дальше не спрашиваем, следующий запуск через 2 минуты догонит — сделки берём за LOOKBACK
 const BLOCKED = "451";
+const RETRY_UNTIL = 38;
+let calls = 0; // запросов к Polymarket за запуск (marketTick обнуляет)
 
 async function api(url) {
   for (let attempt = 0; ; attempt++) {
+    calls++;
     const response = await fetch(url, { headers: { "User-Agent": "vestomat-market" } });
-    if (response.status === 429 && attempt < 1) {
+    if (response.status === 429 && attempt < 1 && calls < RETRY_UNTIL) {
       await sleep(1500 * (attempt + 1));
       continue;
     }
@@ -217,6 +235,7 @@ function table(cands, n) {
 const tradeKey = t => `${t.transaction_hash}:${t.proxy_wallet}:${t.token_id}:${t.size}`;
 
 export async function marketTick(env, telegram, now = Math.floor(Date.now() / 1000)) {
+  calls = 0;
   const state = (await env.REPORTS.get("market", "json")) || {};
   const seen = new Set(state.seen || []);
   const jumps = { ...(state.jumps || {}) };
@@ -254,16 +273,17 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
   }
 
   // сделки игроков из списка (activity — со сделками по лимитным заявкам, которых нет в ленте сделок рынка)
-  const wallets = Object.values(WATCH);
-  const results = await serial(wallets, w => api(`${DATA_API}/activity?user=${w}&event_id=${EVENT_ID}&limit=100`));
+  const results = await serial(PLAYERS, ({ w }) => api(`${DATA_API}/activity?user=${w}&event_id=${EVENT_ID}&limit=100`));
   results.forEach((r, i) => {
     if (r.status !== "fulfilled") return errors.push(r.reason?.message);
     const trades = (r.value.data || []).filter(t => t.type === "TRADE" && t.timestamp >= since && !seen.has(tradeKey(t)));
     if (!trades.length) return;
     fresh.push(...trades.map(tradeKey));
     const total = trades.reduce((s, t) => s + (t.usdc_size ?? 0), 0);
-    if (total < (trades.some(t => focused.has(t.condition_id)) ? SMALL_USD : MIN_WATCH_USD)) return;
-    messages.push([`👤 ${profile(wallets[i], NAMES[wallets[i]])} · ${usd(total)}`, ...summarize(trades, cands)].join("\n"));
+    const { nick, w, insider } = PLAYERS[i];
+    if (total < (insider || trades.some(t => focused.has(t.condition_id)) ? SMALL_USD : MIN_WATCH_USD)) return;
+    const head = insider ? `🕵️ <b>Возможный инсайдер</b> · ${profile(w, nick)}` : `👤 ${profile(w, nick)}`;
+    (insider ? top : messages).push([`${head} · ${usd(total)}`, ...summarize(trades, cands)].join("\n"));
   });
 
   const blocked = errors.some(e => String(e).startsWith(BLOCKED));
@@ -510,8 +530,7 @@ export async function marketStatus(env) {
   const cands = await candidates();
   const alerts = env ? (await env.REPORTS.get("market_alerts", "json")) || [] : [];
   const focus = env ? (await env.REPORTS.get("market_focus", "json")) || [] : [];
-  const entries = Object.entries(WATCH);
-  const rows = await serial(entries, async ([nick, w]) => {
+  const rows = await serial(PLAYERS, async ({ nick, w }) => {
     const { data = [] } = await api(`${DATA_API}/positions?user=${w}&event_id=${EVENT_ID}&limit=100`);
     const held = data.filter(x => (x.current_value || 0) >= 20).sort((a, b) => b.current_value - a.current_value);
     if (!held.length) return null;
@@ -522,7 +541,8 @@ export async function marketStatus(env) {
         `${cents(x.current_price)} · ${pnl >= 0 ? "+" : "−"}${usd(Math.abs(pnl))}`;
     })].join("\n");
   });
-  const held = rows.flatMap(r => r.status === "fulfilled" && r.value ? [r.value] : []);
+  const held = rows.flatMap((r, i) => r.status === "fulfilled" && r.value && !PLAYERS[i].insider ? [r.value] : []);
+  const early = rows.flatMap((r, i) => r.status === "fulfilled" && r.value && PLAYERS[i].insider ? [r.value] : []);
   const failed = rows.filter(r => r.status !== "fulfilled").length;
   if (failed) console.log("market status:", rows.find(r => r.status !== "fulfilled").reason?.message);
   return [
@@ -530,7 +550,8 @@ export async function marketStatus(env) {
     table(cands, 10),
     focus.length ? esc(focusList(focus, cands)) : "",
     held.length ? `<b>Позиции игроков из списка</b> (от $20)\n${held.join("\n")}` : failed ? "" : "Игроки из списка сейчас ничего не держат",
+    early.length ? `🕵️ <b>Возможные инсайдеры</b>\n${early.join("\n")}` : "",
     alerts.length ? esc(alertList(alerts, cands)) : "",
-    failed ? `<i>Не загрузились позиции ${failed} из ${entries.length} игроков: Polymarket ограничил запросы, повторите /poly через минуту</i>` : "",
+    failed ? `<i>Не загрузились позиции ${failed} из ${PLAYERS.length} игроков: Polymarket ограничил запросы, повторите /poly через минуту</i>` : "",
   ].filter(Boolean).join("\n\n");
 }
