@@ -769,6 +769,11 @@ def run(archive: dict, sections: dict) -> None:
         traceback.print_exc()
         print(f"Сюжеты: адреса тем не придуманы — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
     remember_paged(state, vectors, now)
+    try:
+        sr_paged(state, vectors, ask)
+    except Exception as exc:  # noqa: BLE001 — без перевода архив покажет русское название, попробуем в следующей сборке
+        traceback.print_exc()
+        print(f"Сюжеты: сербские названия архива не переведены — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
     # сводка за сутки в @vestomat_daily — вечером, раз в день (daily.py); до сохранения: отметка «отправлено» — в состоянии
     daily.post(state, vectors, now, LOCAL_TZ, spend)
     # срочное в @vestomat_live — каждую сборку, если тема резко пошла и модель сочла её срочной (live.py)
@@ -1447,6 +1452,30 @@ def remember_paged(state: dict, vectors: dict, now: str) -> None:
         p.update({"slug": arhiv_key(state, sid), "ru": ru, "sr": state.get("sr_heads", {}).get(ru) or p.get("sr", "")})
         if day not in p["days"]:
             p["days"].append(day)
+
+
+SR_PAGED_MAX = 60  # сколько названий переводить за сборку
+
+
+def sr_paged(state: dict, vectors: dict, ask) -> int:
+    """Сербские названия тем из paged, у которых их нет: тема ушла из топа до архива (07.12) или её добавила склейка.
+    Тот же перевод, что у заголовков страницы (SR_HEAD_PROMPT). Возвращает, сколько перевели."""
+    todo = [sid for sid, p in state.get("paged", {}).items() if not p.get("sr") and sid in state["stories"]][:SR_PAGED_MAX]
+    if not todo:
+        return 0
+    heads = []
+    for sid in todo:
+        p, urls = state["paged"][sid], state["stories"][sid]["urls"]
+        p["ru"] = state.get("names", {}).get(sid) or p.get("ru") or headline_of(state, vectors, urls)
+        heads.append({"id": f"H{len(heads)}", "ru": p["ru"], "orig": state["items"][headline_url(state, vectors, urls)].get("orig", "")})
+    answer, _ = ask(SR_HEAD_PROMPT, json.dumps({"heads": heads}, ensure_ascii=False), SR_HEAD_SCHEMA)
+    done = 0
+    for h in answer["heads"]:
+        k = h["id"][1:]
+        if k.isdigit() and int(k) < len(todo) and h["text"].strip():
+            state["paged"][todo[int(k)]]["sr"] = stories.clean_name(h["text"])
+            done += 1
+    return done
 
 
 def summarize(state: dict, vectors: dict, sid: str, ask) -> dict:
@@ -2343,7 +2372,16 @@ def arhiv_pages(state: dict, lang: str, L: dict, head, script: str, shown: list[
                 f"{L['days'][d.weekday()].capitalize()}, {d.day}. {L['months'][d.month - 1]} {d.year}.")
 
     def name(t: dict) -> str:
-        return (t.get("sr") or t["ru"]) if lang == "sr" else t["ru"]
+        """Сербского названия в записи дня может не быть (тема ушла из топа до архива) — тогда переведённое позже:
+        из paged или из записи темы в архиве"""
+        if lang == "ru":
+            return t["ru"]
+        if sr := t.get("sr") or state.get("paged", {}).get(t["sid"], {}).get("sr"):
+            return sr
+        try:
+            return json.loads((ARHIV_DIR / "t" / f"{t['slug']}.json").read_text("utf-8")).get("sr") or t["ru"]
+        except (OSError, ValueError):
+            return t["ru"]
 
     for k, d in enumerate(days):
         items = "".join(
