@@ -273,9 +273,46 @@ def apply_commands(state: dict, vectors: dict, now: str) -> list[dict]:
     return fresh
 
 
+def theme_of(state: dict, ref: str, follow: bool = True) -> str:
+    """Номер темы по ссылке или адресу (с 08.12 бот берёт их вместо sNNN: номера на сайте не видно). ref — sNNN или
+    адрес темы (slug). follow — тему, влитую в другую, заменить той, в которую влили (rename, merge, move); без follow —
+    её собственный номер (unmerge, split). Нет такой темы — ValueError."""
+    if re.fullmatch(r"s\d+", ref):
+        return ref
+    sid = next((s_ for s_, sl in state.get("slugs", {}).items() if sl == ref), None) or next(
+        (s_ for s_, p in state.get("paged", {}).items() if p.get("slug") == ref), None)
+    record = {}
+    if not sid:
+        try:
+            record = json.loads((ARHIV_DIR / "t" / f"{ref}.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            raise ValueError(f"темы с адресом {ref} нет") from None
+        sid = record.get("sid") or record.get("see")
+        if record.get("see"):
+            return theme_of(state, record["see"], follow)
+        if follow and record.get("to"):
+            return theme_of(state, record["to"], follow)
+        if not sid:
+            raise ValueError(f"тема с адресом {ref} влита в другую ({record.get('to', '?')})")
+        if "news" in record:
+            raise ValueError(f"тема {ref} ({sid}) уже в архиве: её больше нет в работе")
+    if follow and sid not in state["stories"]:
+        keep = next((it["story"] for it in state["items"].values() if it.get("part") == sid and it.get("story")), None)
+        if keep:
+            return keep
+    return sid
+
+
 def _apply(state: dict, vectors: dict, now: str, c: dict, by_n: dict) -> str:
-    """Одна команда; ошибка — ValueError с текстом для ответа в Telegram."""
+    """Одна команда; ошибка — ValueError с текстом для ответа в Telegram. Тема — номер sNNN или адрес (theme_of)."""
     stories_ = state["stories"]
+    c = dict(c)
+    if c.get("story"):
+        c["story"] = theme_of(state, c["story"], follow=c["do"] not in ("unmerge",))
+    if c.get("to") and c["to"] != "new":
+        c["to"] = theme_of(state, c["to"])
+    if c.get("parts"):
+        c["parts"] = [theme_of(state, p, follow=False) for p in c["parts"]]
     if c["do"] == "move":  # news — номер или список: несколько новостей — вместе в один сюжет
         # новость — номер или адрес статьи: номеров на сайте не видно, а адрес есть у каждой (так команду можно
         # написать в stories-commands.json и без бота)
@@ -1627,8 +1664,8 @@ def archive_gone(state: dict, vectors: dict, ask, now: str, everything: bool = F
         if sid not in state["stories"]:  # влита в другую (её новости там) или убрана целиком
             keep = owner.get(sid)
             if keep and keep != sid and keep in state["stories"]:
-                for k in {key, sid}:
-                    _arhiv_write(ARHIV_DIR / "t" / f"{k}.json", {"to": keep})
+                for k in {key, sid}:  # sid — для /unmerge по адресу (theme_of)
+                    _arhiv_write(ARHIV_DIR / "t" / f"{k}.json", {"to": keep, "sid": sid})
                 # тема, в которую влили, тоже должна уйти в архив, когда её забудут, — даже если в топе её не было
                 paged.setdefault(keep, {"slug": arhiv_key(state, keep), "ru": state.get("names", {}).get(keep, ""),
                                         "sr": "", "days": []})

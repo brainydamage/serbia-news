@@ -110,6 +110,7 @@ const GLOSSARY_HELP = [
   "/merge s12970 s13840 — склеить: тема s12970 целиком в s13840 (отменить — /unmerge s12970)",
   "/rename s21607 Встречи Чупича с послами — своё название теме, модель его больше не меняет",
   "/rename s21607 — вернуть название модели: назовёт заново в ближайшей сборке",
+  "Вместо номера темы (s21607) можно дать ссылку на неё: /rename https://vestomat.rs/ru/plot/… Новое название",
   "", "/silent — какие ленты сейчас числятся молчащими или не открываются",
 ].join("\n");
 
@@ -840,20 +841,33 @@ async function telegramUpdate(request, env) {
 
 // «/move 1234 s471», «/move №1234 new», «/move 1234 1240 new» (вместе), «/split s191 s298», «/unmerge s102», «/merge s1 s2»; в группе Telegram дописывает к команде
 // @имя_бота — его отбрасываем. Не команда сюжетам — null
+// тема в команде — номер sNNN, ссылка на её страницу (vestomat.rs/ru/plot/<адрес>/, /sr/…, архивная …/arhiv/tema/#<адрес>)
+// или сам адрес; номер по адресу находит сборка (stories_live.theme_of). Номера на сайте не видно, а ссылка есть всегда
+function themeRef(arg) {
+  const a = String(arg || "").trim().replace(/^<|>$/g, "");
+  if (/^s\d+$/.test(a)) return a;
+  const url = a.match(/^(?:https?:\/\/)?(?:www\.)?vestomat\.rs\/(?:ru|sr)\/(?:plot\/([a-z0-9-]+)\/?|arhiv\/tema\/?#([a-z0-9-]+))\/?(?:[?#].*)?$/i);
+  if (url) return (url[1] || url[2]).toLowerCase();
+  return /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(a) ? a : null;  // адрес — слова через дефис
+}
+
 function storyCommand(line) {
   // «/rename s21607» — назвать тему заново моделью; «/rename s21607 Встречи Чупича с послами» — своё название, закреплённое
-  const rename = line.replace(/^(\/\w+)@\w+/, "$1").match(/^\/rename\s+(s\d+)(?:\s+(.+))?$/s);
-  if (rename) return rename[2]?.trim() ? { do: "rename", story: rename[1], name: rename[2].trim() } : { do: "rename", story: rename[1] };
-  const [head, ...args] = line.replace(/^(\/\w+)@\w+/, "$1").split(/[\s,]+/);
-  const story = /^s\d+$/;
-  const to = args.at(-1), numbers = args.slice(0, -1);
-  if (head === "/move" && numbers.length && numbers.every(a => /^[№#]?\d+$/.test(a)) && (story.test(to) || to === "new")) {
-    const news = numbers.map(a => Number(a.replace(/^[№#]/, "")));
-    return { do: "move", news: news.length === 1 ? news[0] : news, to };
+  const rename = line.replace(/^(\/\w+)@\w+/, "$1").match(/^\/rename\s+(\S+)(?:\s+(.+))?$/s);
+  if (rename && themeRef(rename[1])) {
+    const story = themeRef(rename[1]);
+    return rename[2]?.trim() ? { do: "rename", story, name: rename[2].trim() } : { do: "rename", story };
   }
-  if (head === "/split" && args.length && args.every(a => story.test(a))) return { do: "split", parts: args };
-  if (head === "/unmerge" && args.length === 1 && story.test(args[0])) return { do: "unmerge", story: args[0] };
-  if (head === "/merge" && args.length === 2 && args.every(a => story.test(a))) return { do: "merge", story: args[0], to: args[1] };
+  const [head, ...args] = line.replace(/^(\/\w+)@\w+/, "$1").split(/[\s,]+/).filter(Boolean);
+  const refs = args.map(themeRef);
+  const to = args.at(-1), numbers = args.slice(0, -1);
+  if (head === "/move" && numbers.length && numbers.every(a => /^[№#]?\d+$/.test(a)) && (refs.at(-1) || to === "new")) {
+    const news = numbers.map(a => Number(a.replace(/^[№#]/, "")));
+    return { do: "move", news: news.length === 1 ? news[0] : news, to: to === "new" ? "new" : refs.at(-1) };
+  }
+  if (head === "/split" && args.length && refs.every(Boolean)) return { do: "split", parts: refs };
+  if (head === "/unmerge" && args.length === 1 && refs[0]) return { do: "unmerge", story: refs[0] };
+  if (head === "/merge" && args.length === 2 && refs.every(Boolean)) return { do: "merge", story: refs[0], to: refs[1] };
   return head.startsWith("/") && ["/move", "/split", "/unmerge", "/merge", "/rename"].includes(head) ? { do: "bad" } : null;
 }
 
