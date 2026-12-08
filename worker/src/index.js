@@ -30,8 +30,8 @@
 //   так же дописывает в stories-commands.json; сборка их применяет (stories_live.py).
 // POST /stories {results: [{message, text, buttons}]} — от сборки: чем кончились команды сюжетам, ответом на сообщение
 //   с командой; отчёт проверки сюжетов — с кнопками (buttons — ряды {text, data}). Нажатая кнопка «fix:день:находка»
-//   становится командой {do: "fix"} в stories-commands.json, как набранная. Кнопки отчёта за день лежат в KV
-//   ("fix:день"): по «убрать все уверенные» снимаем кнопки уверенных находок («fix:день:находка:s») со всех его сообщений.
+//   отмечается галочкой, а «Применить отмеченные» («fixgo:день») пишет все отмеченные находки дня одним коммитом —
+//   командами {do: "fix"} в stories-commands.json, как набранные. Кнопки отчёта за день лежат в KV ("fix:день").
 //   Webhook worker подключает сам при первой сборке после выкатки (см. ensureWebhook).
 // POST /texts {id, system, system_sr, items: {url: {ru, sr, text}}} — от сборки (essences.py): вопросы модели для «сути одной фразой» — текст
 //   статьи с правилами и глоссарием, пачка одной сборки в ключе KV "tx:id" (одна запись на сборку: у KV на бесплатном
@@ -871,31 +871,60 @@ function storyCommand(line) {
   return head.startsWith("/") && ["/move", "/split", "/unmerge", "/merge", "/rename"].includes(head) ? { do: "bad" } : null;
 }
 
-// кнопка под отчётом проверки сюжетов: «fix:2026-11-14:7» — убрать находку 7 («:s» в конце — она уверенная),
-// «fix:2026-11-14:sure» — все уверенные. Нажатую кнопку убираем с сообщения, чтобы не нажать дважды, а после «все
-// уверенные» — и кнопки уверенных находок со всех сообщений отчёта; ответ — сообщением на отчёт, как на набранную команду
+// кнопки под отчётом проверки сюжетов. Находка («fix:2026-11-14:7») — не команда, а отметка: нажатие ставит или снимает
+// TICK перед текстом кнопки. «fixgo:2026-11-14» — «Применить отмеченные»: все отмеченные находки дня со всех сообщений
+// отчёта — одним коммитом в stories-commands.json, то есть одной сборкой; их кнопки снимаем. До 08.12 каждая кнопка
+// сразу коммитила свою команду: десять нажатий — десять коммитов и сборок (лишние GitHub отменял в очереди).
+// «fix:день:sure» (все уверенные) — сразу, как раньше. Отметки живут в самих кнопках сообщений, копия клавиатур дня —
+// в KV «fix:день»: так «Применить» видит отметки и в других сообщениях отчёта
+const TICK = "✅ ";
+const APPLY = "Применить отмеченные";
+const ticked = b => b.text.startsWith(TICK);
+const isFinding = b => /^fix:\d{4}-\d\d-\d\d:\d+(:s)?$/.test(b.callback_data);
+// у сообщения с находками — ряд «Применить» последним (отчёты до 08.12 пришли без него)
+function withApply(rows, day) {
+  const kept = rows.filter(row => !row.some(b => b.callback_data.startsWith("fixgo:")));
+  return kept.flat().some(isFinding) ? [...kept, [{ text: APPLY, callback_data: `fixgo:${day}` }]] : kept;
+}
+
 async function storyButton(env, query) {
   const answer = text => telegram(env, "answerCallbackQuery", { callback_query_id: query.id, text });
   const message = query.message;
   if (!message || String(message.chat?.id) !== String(env.TELEGRAM_CHAT_ID)) return answer("Эта кнопка не отсюда");
-  const fix = String(query.data || "").match(/^fix:(\d{4}-\d\d-\d\d):(sure|\d+)(:s)?$/);
-  if (!fix) return answer("Не знаю такой кнопки");
+  const data = String(query.data || "");
+  const fix = data.match(/^fix:(\d{4}-\d\d-\d\d):(sure|\d+)(:s)?$/);
+  const go = data.match(/^fixgo:(\d{4}-\d\d-\d\d)$/);
+  if (!fix && !go) return answer("Не знаю такой кнопки");
+  const day = (fix || go)[1];
+  const key = `fix:${day}`;
   try {
-    const text = await addStoryCommands(env, [{ do: "fix", day: fix[1], which: fix[2] === "sure" ? "sure" : Number(fix[2]) }],
-      message.message_id);
-    await answer("Записала: применится в ближайшей сборке");
-    const keyboards = (await env.REPORTS.get(`fix:${fix[1]}`, "json")) || {};
+    const keyboards = (await env.REPORTS.get(key, "json")) || {};
     keyboards[message.message_id] = message.reply_markup?.inline_keyboard || [];
-    const gone = fix[2] === "sure" ? b => b.callback_data === query.data || b.callback_data.endsWith(":s")
-      : b => b.callback_data === query.data;
-    for (const [id, keyboard] of Object.entries(keyboards)) {
-      if (fix[2] !== "sure" && Number(id) !== message.message_id) continue;
-      const rows = keyboard.map(row => row.filter(b => !gone(b))).filter(row => row.length);
-      if (rows.flat().length === keyboard.flat().length) continue;
+    const edit = async (id, rows) => {
       keyboards[id] = rows;
       await telegram(env, "editMessageReplyMarkup", { message_id: Number(id), reply_markup: { inline_keyboard: rows } });
+    };
+    if (fix && fix[2] !== "sure") {  // отметить или снять
+      const rows = keyboards[message.message_id].map(row => row.map(b => b.callback_data !== data ? b
+        : { ...b, text: ticked(b) ? b.text.slice(TICK.length) : TICK + b.text }));
+      await edit(message.message_id, withApply(rows, day));
+      await env.REPORTS.put(key, JSON.stringify(keyboards), { expirationTtl: KEEP_SECONDS });
+      const n = Object.values(keyboards).flat(2).filter(b => isFinding(b) && ticked(b)).length;
+      return answer(n ? `Отмечено: ${n}. Нажми «${APPLY}»` : "Ничего не отмечено");
     }
-    await env.REPORTS.put(`fix:${fix[1]}`, JSON.stringify(keyboards), { expirationTtl: KEEP_SECONDS });
+    const picked = fix ? [{ do: "fix", day, which: "sure" }]
+      : [...new Set(Object.values(keyboards).flat(2).filter(b => isFinding(b) && ticked(b)).map(b => b.callback_data))]
+        .map(d => ({ do: "fix", day, which: Number(d.split(":")[2]) }));
+    if (!picked.length) return answer("Ничего не отмечено: нажми на находки, потом «Применить»");
+    const text = await addStoryCommands(env, picked, message.message_id);
+    await answer("Записала: применится в ближайшей сборке");
+    // снять применённое: отмеченные находки (после «все уверенные» — и уверенные, «:s»)
+    const gone = fix ? b => b.callback_data === data || b.callback_data.endsWith(":s") : b => isFinding(b) && ticked(b);
+    for (const [id, keyboard] of Object.entries(keyboards)) {
+      const rows = withApply(keyboard.map(row => row.filter(b => !gone(b))).filter(row => row.length), day);
+      if (JSON.stringify(rows) !== JSON.stringify(keyboard)) await edit(id, rows);
+    }
+    await env.REPORTS.put(key, JSON.stringify(keyboards), { expirationTtl: KEEP_SECONDS });
     await telegram(env, "sendMessage", { text, reply_parameters: { message_id: message.message_id } });
   } catch (error) {
     await answer(`Не получилось: ${error.message}`.slice(0, 200));
@@ -942,13 +971,14 @@ async function storyResults(request, env) {
     const text = String(r?.text || "").slice(0, 1000);
     if (!text) continue;
     const payload = { text };
-    const rows = (Array.isArray(r.buttons) ? r.buttons : []).filter(Array.isArray)
+    let rows = (Array.isArray(r.buttons) ? r.buttons : []).filter(Array.isArray)
       .map(row => row.filter(b => b?.text && b?.data).map(b => ({ text: String(b.text).slice(0, 64), callback_data: String(b.data).slice(0, 64) })))
       .filter(row => row.length);
+    const day = rows.flat().map(b => b.callback_data.match(/^fix:(\d{4}-\d\d-\d\d):/)?.[1]).find(Boolean);
+    if (day) rows = withApply(rows, day);
     if (rows.length) payload.reply_markup = { inline_keyboard: rows };
     if (Number.isInteger(r.message)) payload.reply_parameters = { message_id: r.message, allow_sending_without_reply: true };
     const sent = await telegram(env, "sendMessage", payload);
-    const day = rows.flat().map(b => b.callback_data.match(/^fix:(\d{4}-\d\d-\d\d):/)?.[1]).find(Boolean);
     if (sent && day) (reports[day] ||= {})[sent.message_id] = rows;
   }
   for (const [day, sent] of Object.entries(reports)) {
