@@ -1,9 +1,5 @@
 {
   "commands": [
-    {"id":33,"t":"2026-11-13 23:47:18","message":194,"do":"move","news":12230,"to":"new"},
-    {"id":34,"t":"2026-11-13 23:49:17","message":208,"do":"move","news":12280,"to":"s4838"},
-    {"id":35,"t":"2026-11-15 01:23:37","message":244,"do":"unmerge","story":"s5093"},
-    {"id":36,"t":"2026-11-15 01:23:37","message":244,"do":"unmerge","story":"s5199"},
     {"id":37,"t":"2026-11-15 01:23:37","message":244,"do":"unmerge","story":"s4524"},
     {"id":38,"t":"2026-11-15 01:23:37","message":244,"do":"unmerge","story":"s4492"},
     {"id":39,"t":"2026-11-15 01:23:37","message":244,"do":"move","news":[10794,10874,11308,14354],"to":"new"},
@@ -202,6 +198,7 @@
     {"id":232,"t":"2026-12-08 17:32:15","message":1455,"do":"rename","story":"sastanci-cupica-sa-ambasadorom-katara","name":"\"Встречи Чупича с иностранными послами\""},
     {"id":233,"t":"2026-12-08 18:10:00","message":null,"do":"merge","story":"s22402","to":"s21607"},
     {"id":234,"t":"2026-12-08 18:20:00","message":null,"do":"merge","story":"s22339","to":"s18101"},
-    {"id":235,"t":"2026-12-08 18:20:00","message":null,"do":"merge","story":"s22014","to":"s18101"}
+    {"id":235,"t":"2026-12-08 18:20:00","message":null,"do":"merge","story":"s22014","to":"s18101"},
+    {"id":236,"t":"2026-12-08 23:52:45","message":1488,"do":"fix","day":"2026-12-08","which":38}
   ]
 }
