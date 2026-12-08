@@ -199,6 +199,7 @@
     {"id":229,"t":"2026-12-08 11:17:13","message":1375,"do":"rename","story":"uhapsen-urednik-informera"},
     {"id":230,"t":"2026-12-08 11:38:48","message":null,"do":"rename","story":"uhapsen-urednik-informera","name":"Дело Драгана Вучичевича, редактора Informer"},
     {"id":231,"t":"2026-12-08 17:25:26","message":1448,"do":"fix","day":"2026-12-08","which":13},
-    {"id":232,"t":"2026-12-08 17:32:15","message":1455,"do":"rename","story":"sastanci-cupica-sa-ambasadorom-katara","name":"\"Встречи Чупича с иностранными послами\""}
+    {"id":232,"t":"2026-12-08 17:32:15","message":1455,"do":"rename","story":"sastanci-cupica-sa-ambasadorom-katara","name":"\"Встречи Чупича с иностранными послами\""},
+    {"id":233,"t":"2026-12-08 18:10:00","message":null,"do":"merge","story":"s22402","to":"s21607"}
   ]
 }
