@@ -4,13 +4,15 @@
 (stories.hot); их горячесть отмечает каждая сборка (note_top). Модель (AUDIT_MODEL) читает новости, пришедшие в тему
 с прошлой проверки (state["audit_seen"] — когда тему проверили), и отмечает те, что совсем не про её ситуацию.
 Большие темы (PARTS_MIN_NEWS) она ещё и разбирает по составу: какие влитые в них части про другую ситуацию.
+С 08.12 каждую находку перепроверяет отдельный запрос (verify: повод новости и его связь с темой), в отчёт идут только
+подтверждённые; где новости на месте, а название темы их не покрывает, — предложение названия (кнопка «Назвать»).
 С 22.11 проверка сама исправляет: каждую находку Haiku сначала относит к подходящей теме (place) или в свою, и уверенные,
 с которыми Haiku согласен, применяются сразу (_fix); кнопка «Вернуть» в отчёте отменяет исправление (_undo).
 Отчёт — в Telegram через приёмник жалоб (path="stories", как итоги команд): доля ошибок, откуда они пришли
-(раскладка, склейка, перепроверка…), что исправлено, кнопки для остального; раз в неделю — предложения по правилам
-по ошибкам недели (state["audit_errors"]). Ничего не нашлось — отчёта нет. Итоги проверки — в
-state["audits"][день T час]; находки — в state["audit_found"][день], с номерами подряд за день: кнопка отчёта
-(«fix:день:находка», worker) знает только день. Уже отмеченные новости — в state["audited_news"].
+(раскладка, склейка, перепроверка…), что исправлено, кнопки для остального; ничего не нашлось — отчёта нет. Раз в
+неделю — сводка без кнопок: сколько прочитано и чужого, что исправлено, откуда ошибки, и закономерности по ошибкам недели
+(state["audit_errors"]). Итоги проверки — в state["audits"][день T час]; находки — в state["audit_found"][день],
+с номерами подряд за день: кнопка отчёта («fix:день:находка», worker) знает только день. Уже отмеченные новости — в state["audited_news"].
 До 18.11 проверка была раз в сутки и читала каждый изменившийся сюжет целиком (Opus, $0.3–0.65 за вечер).
 """
 import json
@@ -106,6 +108,51 @@ PLACE_CANDIDATES = 5  # тем-кандидатов на группу, кром�
 PLACE_WINDOW_H = 72  # кандидаты — темы, обновлявшиеся за столько часов
 PLACE_SHOWN = 5  # сколько новостей группы видит модель
 PLACE_BATCH = 15  # групп в одном запросе
+
+# Перепроверка находок (08.12): проверка ищет чужое сразу в сотнях новостей, решает «чужая» раньше, чем пишет почему,
+# и видит новость одной строкой. В отчёте 08.12, 17:00 из 17 находок дельных было 3–4: фильм «Затворник» о Вучичевиче —
+# «не развитие дела», Вулин отказался баллотироваться — «относится к выборам, но не повод», пиджак Чупича —
+# «эпизод сессии», и всё равно чужие. Теперь каждую находку перепроверяет отдельный запрос, как перепроверка раскладки:
+# сначала повод новости, потом связь с ситуацией темы (LINKS); у новости — заголовок и самая похожая новость темы (по ней
+# видно, к чему новость примыкает). Чужой находку признаём, только если большинство её новостей уходит (не KEEP_LINKS).
+# Отклонённые в отчёт не идут, а если их новости на месте, но название темы уже её (s21607 «Встречи Чупича с послами
+# Катара, США и Израиля» и встреча с послом Украины), — предложение названия
+VERIFY_PROMPT = f"""Ты перепроверяешь находки проверки тем агрегатора новостей о Сербии. {stories.RULES}
+
+Проверка сочла группы новостей чужими в их темах. Она часто ошибается: принимает эпизод, развитие или реакцию за другую ситуацию, судит по одному слову новости или по узкому названию темы, а не по самой теме.
+Вход — JSON: stories — темы, id вида S…: name — название, event — ситуация (если определена), whole — у большой темы: самые типичные её новости за всё время, её ситуация — вся тема по name и whole, а не первый эпизод; news — несколько других её новостей; groups — находки, id вида G…: story — тема, где лежат новости; claim — почему проверка сочла их чужими; news — новости, id вида N…: title — заголовок, what — что произошло, near — самая похожая на неё другая новость той же темы.
+Для каждой новости сначала event — её повод одной фразой по самой новости: кто что сделал или что произошло. Потом link — как этот повод связан с ситуацией темы (по name, event, whole и её новостям, а не по одному названию; claim — только подсказка, где искать, сверяй сам):
+{stories.LINKS}
+Для каждой группы ещё name: если её новости на месте (same, development, consequence, reaction), а название темы их не покрывает — называет один этап, лишь часть её случаев или устарело, хотя по своим новостям тема шире, — название, которое покрывает всю тему, по-русски, в стиле её названия, до 80 знаков; иначе пустая строка."""
+
+VERIFY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "groups": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "news": {"type": "array", "items": {
+                        "type": "object",
+                        "properties": {"id": {"type": "string"}, "event": {"type": "string"},
+                                       "link": {"type": "string", "enum": list(stories.LINK_ENUM)}},
+                        "required": ["id", "event", "link"],
+                        "additionalProperties": False}},
+                    "name": {"type": "string"},
+                },
+                "required": ["id", "news", "name"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["groups"],
+    "additionalProperties": False,
+}
+VERIFY_SHOWN = 4  # сколько новостей находки перепроверяем — большая находка (часть темы) выборкой по времени
+VERIFY_BATCH = 10  # находок в одном запросе
+NAME_MAX = 80
 
 AUDIT_SCHEMA = {
     "type": "object",
@@ -326,7 +373,7 @@ def finish(state: dict, sent: dict, answers: dict[int, dict], usd: float, ask, v
     items, by_n = state["items"], {it["n"]: u for u, it in state["items"].items() if it.get("story")}
     reported = set(state.get("audited_news", []))
     sids = [sid for sid in sids if sid in state["stories"]]
-    found = []
+    found, taken = [], set()  # taken — новости, уже попавшие в находку этого прогона: повторов в отчёте не будет
     for k, answer in answers.items():
         if k >= len(chunks):
             continue
@@ -337,14 +384,13 @@ def finish(state: dict, sent: dict, answers: dict[int, dict], usd: float, ask, v
                 continue
             sid = chunk[int(j)]
             for f in s["findings"]:
-                news = sorted({n for n in f["news"] if n in by_n and items[by_n[n]]["story"] == sid})
+                news = sorted({n for n in f["news"] if n in by_n and items[by_n[n]]["story"] == sid} - taken)
                 if news and set(news) - reported:
+                    taken |= set(news)
                     found.append({"story": sid, "kind": f["kind"], "news": news, "why": f["why"].strip(), "sure": f["sure"]})
         for sid in chunk:  # проверена; темы пачки без ответа проверим в следующий раз
             state.setdefault("audit_seen", {})[sid] = sizes_[sid]["t"]
     news_total = sum(sizes_[sid]["n"] for k in answers if k < len(chunks) for sid in chunks[k])
-    flagged = {n for f in found for n in f["news"]}
-    paths = Counter(_path(items[by_n[n]])[0] for n in flagged)  # до исправлений: они меняют историю новостей
 
     parts_found = []  # разбор состава
     for j, sid in enumerate(big):
@@ -359,50 +405,69 @@ def finish(state: dict, sent: dict, answers: dict[int, dict], usd: float, ask, v
             if news:
                 parts_found.append({"story": sid, "kind": "foreign", "news": news, "parts": parts,
                                     "why": f["why"].strip(), "sure": f["sure"]})
-    found += parts_found
+    # повтор внутри прогона: новость, которую нашли и среди новых, и в чужой части (08.12 №77063 — дважды), остаётся
+    # в находке разбора: часть выносится целиком
+    in_parts = {(f["story"], n) for f in parts_found for n in f["news"]}
+    for f in found:
+        f["news"] = [n for n in f["news"] if (f["story"], n) not in in_parts]
+    found = [f for f in found if f["news"]] + parts_found
 
     for f in found:  # как попали — до исправления: после него последний шаг истории — сама проверка
         f["came"] = dict(Counter(_path(items[by_n[n]])[0] for n in f["news"] if n in by_n))
+    suspected = {n for f in found if "parts" not in f for n in f["news"]}
+    if found:
+        usd += verify(state, found, vectors, ask)
+    real = [f for f in found if f.get("confirmed", True)]  # перепроверка не ответила — считаем находку, но не уверенной
+    names = [{"story": f["story"], "kind": "name", "news": [], "old": _name(state, f["story"]), "name": f["rename"],
+              "why": f["why"]} for f in found if not f.get("confirmed", True) and f.get("rename")]
+    names = list({f["story"]: f for f in names}.values())  # одно название на тему
+    flagged = {n for f in real if "parts" not in f for n in f["news"]}
+    paths = Counter(_path(items[by_n[n]])[0] for n in flagged)  # до исправлений: они меняют историю новостей
     # ошибки — для советов по правилам раз в неделю (ADVICE_AT): по одной проверке закономерность не видна, а советы
-    # в каждом отчёте повторялись и их не читали
+    # в каждом отчёте повторялись и их не читали. Только подтверждённые перепроверкой
     errors = state.setdefault("audit_errors", [])
     errors += [{"d": day, "what": items[by_n[n]].get("what") or items[by_n[n]]["title"],
                 "story": state.get("names", {}).get(f["story"], f["story"]), "why": f["why"],
-                "path": _path(items[by_n[n]])[1]} for f in found for n in f["news"][:ADVICE_PER_FINDING] if n in by_n]
+                "path": _path(items[by_n[n]])[1]} for f in real for n in f["news"][:ADVICE_PER_FINDING] if n in by_n]
     week = (datetime.fromisoformat(day) - timedelta(days=7)).date().isoformat()
     state["audit_errors"] = [e for e in errors if e["d"] > week]
-    if found and vectors:
-        usd += place(state, found, vectors, ask)
+    if real and vectors:
+        usd += place(state, real, vectors, ask)
     fixed = 0
-    for f in found:
+    for f in real:
         share = len(f["news"]) / max(len(state["stories"].get(f["story"], {}).get("urls", [])), 1)
         if f["sure"] and not f.get("stay") and share <= AUTO_SHARE:
             _fix(state, f, now, vectors)
             fixed += len(f["done"]["moves"])
 
-    advice = []
-    if slot[11:13] == ADVICE_AT[1] and datetime.fromisoformat(day).weekday() == ADVICE_AT[0] and len(state["audit_errors"]) >= 3:
+    advice, weekly = [], slot[11:13] == ADVICE_AT[1] and datetime.fromisoformat(day).weekday() == ADVICE_AT[0]
+    if weekly and len(state["audit_errors"]) >= 3:
         errors = [{k: v for k, v in e.items() if k != "d"} for e in state["audit_errors"]]
         answer, usage = ask(ADVICE_PROMPT, json.dumps({"errors": errors}, ensure_ascii=False), ADVICE_SCHEMA,
                             AUDIT_EFFORT, AUDIT_MODEL, AUDIT_PRICE)
         usd += usage["usd"]
         advice = answer["advice"]
+    found += names
     before = state.get("audit_found", {}).get(day, [])
     for k, f in enumerate(found, len(before) + 1):  # номера подряд за день: кнопка знает только день
         f["id"] = k
     state["audit_found"] = {d: v for d, v in sorted({**state.get("audit_found", {}), day: before + found}.items())[-AUDIT_DAYS:]}
+    # отклонённые перепроверкой — тоже: иначе проверка находила бы их снова в каждом прогоне
     state["audited_news"] = sorted(reported | {n for f in found for n in f["news"]})
     state["audit_seen"] = {sid: n for sid, n in state.get("audit_seen", {}).items() if sid in state["stories"]}
     state["parts_seen"] = {sid: p for sid, p in state.get("parts_seen", {}).items() if sid in state["stories"]}
+    real_parts = [f for f in real if "parts" in f]
     state.setdefault("audits", {})[slot] = {"stories": len(sids), "news": news_total,
                                            "checked": sum(len(chunks[k]) for k in answers if k < len(chunks)),
-                                           "flagged": len(flagged),
-                                           "sure": len({n for f in found if f["sure"] and "parts" not in f for n in f["news"]}),
+                                           "suspected": len(suspected), "flagged": len(flagged),
+                                           "sure": len({n for f in real if f["sure"] and "parts" not in f for n in f["news"]}),
+                                           "stay": len({n for f in real if f.get("stay") for n in f["news"]}),
                                            "paths": dict(paths), "big": len(big),
-                                           "parts": len(parts_found), "parts_news": sum(len(f["news"]) for f in parts_found),
-                                           "fixed": fixed, "usd": round(usd, 4)}
+                                           "parts": len(real_parts), "parts_news": sum(len(f["news"]) for f in real_parts),
+                                           "parts_suspected": len(parts_found),
+                                           "names": len(names), "fixed": fixed, "usd": round(usd, 4)}
     state["audits"] = dict(sorted(state["audits"].items())[-AUDIT_DAYS * len(AUDIT_HOURS):])
-    return {"found": found, "advice": advice}
+    return {"found": found, "advice": advice, "week": week_stats(state, day) if weekly else None}
 
 
 def run(state: dict, slot: str, ask, now: str, vectors: dict) -> dict:
@@ -493,6 +558,106 @@ def place(state: dict, found: list[dict], vectors: dict, ask) -> float:
     return usd
 
 
+def verify(state: dict, found: list[dict], vectors: dict | None, ask) -> float:
+    """Перепроверка находок (VERIFY_PROMPT): у каждой — до VERIFY_SHOWN новостей, повод и связь с ситуацией темы.
+    f["confirmed"] — большинство перепроверенных новостей уходит (связь не из KEEP_LINKS); уверенной находка остаётся,
+    только если уходят все. Отклонённая с названием от модели (тема не закреплена вручную) — f["rename"]. Находка без
+    ответа — не уверенная (сама не исправится). Возвращает расход, $."""
+    import numpy as np
+
+    items, vectors = state["items"], vectors or {}
+    by_n = {it["n"]: u for u, it in items.items() if it.get("story")}
+    groups, sure_before = [], {}
+    for f in found:
+        sure_before[id(f)], f["sure"] = f["sure"], False  # пока перепроверка не подтвердила
+        urls = [by_n[n] for n in f["news"] if n in by_n]
+        if urls:
+            step = max(len(urls) // VERIFY_SHOWN, 1)
+            groups.append((f, urls[::step][:VERIFY_SHOWN], set(urls)))
+    usd = 0.0
+    for start in range(0, len(groups), VERIFY_BATCH):
+        batch = groups[start:start + VERIFY_BATCH]
+        sids = list(dict.fromkeys(f["story"] for f, _, _ in batch))
+        alias = {sid: f"S{k}" for k, sid in enumerate(sids)}
+        skip = {}
+        for f, _, own in batch:
+            skip.setdefault(f["story"], set()).update(own)
+        rows, ids = [], []
+        for k, (f, shown, own) in enumerate(batch):
+            rest = [u for u in state["stories"][f["story"]]["urls"] if u not in own and u in vectors]
+            matrix = np.stack([vectors[u] for u in rest]) if rest else None
+            news = []
+            for j, u in enumerate(shown):
+                row = {"id": f"N{j}", "title": items[u]["title"], "what": items[u].get("what") or ""}
+                if matrix is not None and u in vectors:
+                    sims = matrix @ vectors[u]
+                    best = int(sims.argmax())
+                    row["near"] = items[rest[best]].get("what") or items[rest[best]]["title"]
+                news.append(row)
+            rows.append({"id": f"G{k}", "story": alias[f["story"]], "claim": f["why"], "news": news})
+            ids.append([items[u]["n"] for u in shown])
+        content = {"stories": [{"id": alias[sid]} | theme_view(state, sid, vectors or None)
+                               | {"news": _seen_of(state, sid, k=4, skip=skip.get(sid, set()))} for sid in sids],
+                   "groups": rows}
+        answer, usage = ask(VERIFY_PROMPT, json.dumps(content, ensure_ascii=False), VERIFY_SCHEMA, AUDIT_EFFORT,
+                            AUDIT_MODEL, AUDIT_PRICE)
+        usd += usage["usd"]
+        for g in answer["groups"]:
+            j = g["id"][1:]
+            if not (j.isdigit() and int(j) < len(batch)):
+                continue
+            f, shown, _ = batch[int(j)]
+            links = {}
+            for x in g["news"]:
+                i = x["id"][1:]
+                if i.isdigit() and int(i) < len(shown):
+                    links[ids[int(j)][int(i)]] = [x["link"], x["event"].strip()]
+            if not links:
+                continue
+            leave = sum(link not in stories.KEEP_LINKS for link, _ in links.values())
+            f["checked"] = links  # номер новости → [связь, повод]
+            f["confirmed"] = leave * 2 > len(links)
+            f["sure"] = sure_before[id(f)] and leave == len(links)
+            name = stories.clean_name(g["name"])
+            if not f["confirmed"] and name and f["story"] not in state.get("pinned", {}) and name != _name(state, f["story"]):
+                f["rename"] = name if len(name) <= NAME_MAX else name[:NAME_MAX].rsplit(" ", 1)[0]
+    return usd
+
+
+def week_stats(state: dict, day: str) -> dict:
+    """Итоги проверки за 7 дней по day включительно (для недельной сводки) и за 7 дней до них — для сравнения."""
+    end = datetime.fromisoformat(day)
+
+    def runs(back: int) -> list[dict]:
+        lo = (end - timedelta(days=back + 6)).date().isoformat()
+        hi = (end - timedelta(days=back)).date().isoformat()
+        return [a for slot, a in state.get("audits", {}).items() if lo <= slot[:10] <= hi]
+
+    now, prev = runs(0), runs(7)
+    lo = (end - timedelta(days=6)).date().isoformat()
+    found = [f for d, v in state.get("audit_found", {}).items() if d >= lo for f in v]
+    real = [f for f in found if f.get("kind") != "name" and f.get("confirmed", True)]
+    stories_ = Counter()
+    for f in real:
+        stories_[_name(state, f["story"])] += len(f["news"])
+    came = Counter()
+    for f in real:
+        came.update(f.get("came", {}))
+
+    def total(rs: list[dict], key: str) -> int:
+        return sum(a.get(key, 0) for a in rs)
+
+    return {"from": lo, "to": day, "runs": len(now), "news": total(now, "news"), "usd": sum(a.get("usd", 0) for a in now),
+            "suspected": sum(a.get("suspected", a.get("flagged", 0)) for a in now), "flagged": total(now, "flagged"),
+            "parts": total(now, "parts"), "parts_news": total(now, "parts_news"), "fixed": total(now, "fixed"),
+            "stay": total(now, "stay"), "names": total(now, "names"),
+            "undone": sum(1 for f in found if "undone" in f),
+            "by_hand": sum(1 for f in found if "done" in f and not f.get("sure") and f.get("kind") != "name"),
+            "prev": (total(prev, "flagged") / max(total(prev, "news"), 1) * 100)
+            if prev and all("suspected" in a for a in prev) else None,
+            "came": dict(came.most_common()), "top": stories_.most_common(3)}
+
+
 def _remedy(state: dict, finding: dict) -> tuple[str, str]:
     """Как убрать находку: есть тема, куда её нести (place), — ("to", тема); вся часть пришла склейкой —
     ("unmerge", часть); находка — ровно одна часть — ("split", часть); иначе ("move", "") — новости находки вместе
@@ -519,8 +684,20 @@ def _fix(state: dict, f: dict, now: str, vectors: dict | None = None) -> str:
     items, vectors = state["items"], vectors or {}
     by_n = {it["n"]: u for u, it in items.items() if it.get("story")}
     source = f["story"]
-    urls = [by_n[n] for n in f["news"] if n in by_n and items[by_n[n]]["story"] == source]
     label = f"{f['id']}: " if "id" in f else ""
+    if f.get("kind") == "name":  # название — как rename с названием: закреплено, модель его не меняет
+        if source not in state["stories"]:
+            return f"{label}темы {source} уже нет"
+        f["done"] = {"t": now, "how": "name", "to": source, "moves": [], "apart": [],
+                     "was": state.get("names", {}).get(source), "pinned": state.get("pinned", {}).get(source)}
+        if not stories.is_big(state, source):
+            state.get("cards", {}).pop(source, None)
+        state.setdefault("names", {})[source] = f["name"]
+        state.setdefault("pinned", {})[source] = f["name"]
+        state.setdefault("named_t", {})[source] = now
+        state.setdefault("named_at", {})[source] = len(state["stories"][source]["urls"])
+        return f"{label}{source} назван «{f['name']}» и закреплён"
+    urls = [by_n[n] for n in f["news"] if n in by_n and items[by_n[n]]["story"] == source]
     if not urls:
         return f"{label}уже не в {source}"
     ns = {items[u]["n"] for u in urls}
@@ -557,6 +734,20 @@ def _undo(state: dict, f: dict, now: str) -> str:
     """Вернуть исправленную находку: новости — в тему и часть, откуда их вынесли; запреты склейки, добавленные
     исправлением, — снять."""
     items, back = state["items"], []
+    if f["done"]["how"] == "name":
+        sid, was, pinned = f["story"], f["done"]["was"], f["done"]["pinned"]
+        f["undone"] = now
+        if sid not in state["stories"]:
+            return f"{f['id']}: темы {sid} уже нет"
+        if was:
+            state.setdefault("names", {})[sid] = was
+        if pinned:
+            state.setdefault("pinned", {})[sid] = pinned
+        else:  # до кнопки название давала модель — пусть назовёт в ближайшей сборке
+            state.get("pinned", {}).pop(sid, None)
+            state.setdefault("named_t", {})[sid] = ""
+            state.setdefault("named_at", {})[sid] = 0
+        return f"{f['id']}: {sid} снова «{was or '—'}»" + ("" if pinned else ", название — снова за моделью")
     for u, story, part in f["done"]["moves"]:
         it = items.get(u)
         if it and it["story"] and it["story"] != story:
@@ -579,7 +770,7 @@ def apply_fix(state: dict, day: str, which, now: str, vectors: dict | None = Non
     if found is None:
         raise ValueError(f"находок за {day} нет: проверки не было или она уже забыта")
     if which == "sure":
-        todo = [f for f in found if f["sure"] and "done" not in f]
+        todo = [f for f in found if f.get("sure") and f.get("confirmed", True) and "done" not in f]
     else:
         todo = [f for f in found if f["id"] == which]
     if not todo:
@@ -602,14 +793,18 @@ def report(state: dict, slot: str, result: dict) -> list[dict]:
     a, day = state["audits"][slot], slot[:10]
     by_n = {it["n"]: it for it in state["items"].values() if it.get("n") is not None}
     found = [f for f in result["found"] if all(n in by_n for n in f["news"])]  # новости могли забыться до отчёта
+    # отклонённые перепроверкой и те, где раскладчик за то, что на месте (две модели разошлись), — не показываем:
+    # 08.12 из 8 таких ни одна не была ошибкой. Они — в итогах (state["audits"]) и в недельной сводке
+    names = [f for f in found if f.get("kind") == "name" and "done" not in f]
+    found = [f for f in found if f.get("kind") != "name" and f.get("confirmed", True) and not f.get("stay")]
     messages = []
-    if found:
-        before = [v for d, v in sorted(state["audits"].items()) if d < slot]
+    if found or names:
+        before = [v for d, v in sorted(state["audits"].items()) if d < slot and "suspected" in v]
         share = a["flagged"] / max(a["news"], 1) * 100
         head = (f"Проверка тем {day[8:10]}.{day[5:7]}, {slot[11:13]}:00 · ≈ ${a['usd']:.2f}\n"
                 f"Прочитала {a['news']} новых новостей в {a['checked']} темах"
                 + (f", разобрала состав больших ({a['big']})" if a.get("big") else "")
-                + f". Чужих {a['flagged']} ({share:.1f}%"
+                + f". Заподозрила {a['suspected']}, после перепроверки чужих {a['flagged']} ({share:.1f}%"
                 + (f", в прошлый раз {before[-1]['flagged'] / max(before[-1]['news'], 1) * 100:.1f}%" if before else "") + ").")
         done = [f for f in found if "done" in f]
         left = [f for f in found if "done" not in f]
@@ -626,9 +821,14 @@ def report(state: dict, slot: str, result: dict) -> list[dict]:
             lines.append(("\nНе уверена, оставила — можно не трогать:", None, ""))
             for f in left:
                 k += 1
-                doubt = " (раскладчик считает, что на месте)" if f.get("stay") else ""
-                lines.append((f"{k}. «{_name(state, f['story'])}»: {_short(f, by_n)} — {f['why']}{doubt}",
+                lines.append((f"{k}. «{_name(state, f['story'])}»: {_short(f, by_n)} — {f['why']}",
                                {"text": f"Убрать {k}", "data": f"fix:{day}:{f['id']}"}, _link(state, f, by_n)))
+        if names:
+            lines.append(("\nНазвание уже темы — новости на месте, а название их не покрывает:", None, ""))
+            for f in names:
+                k += 1
+                lines.append((f"{k}. «{f['old']}» → «{f['name']}»",
+                               {"text": f"Назвать {k}", "data": f"fix:{day}:{f['id']}"}, _link(state, f, by_n)))
         cur, buttons = head, []
         for line, button, link in lines:
             line = line[:MESSAGE // 2] + (f"\n   {link}" if link else "")  # обрезаем находку, ссылку — нет
@@ -640,9 +840,8 @@ def report(state: dict, slot: str, result: dict) -> list[dict]:
             if button:
                 buttons.append(button)
         messages.append({"text": cur, "buttons": _rows(buttons)})
-    for k, tip in enumerate(result["advice"], 1):
-        messages += [{"text": m} for m in _split(f"Совет по правилам за неделю, {k} из {len(result['advice'])}\n\n"
-                                                 f"Что повторяется: {tip['pattern']}\n\nЧто поменять: {tip['change']}")]
+    if result.get("week"):  # раз в неделю — сводка для сведения, без кнопок
+        messages += [{"text": m} for m in _split(_week_text(result["week"], result["advice"]))]
     if len(messages) > REPORT_MAX:
         cut = len(messages) - REPORT_MAX + 1
         messages = messages[:REPORT_MAX - 1] + [{"text": f"…и ещё {cut} сообщений: больше {REPORT_MAX} за проверку не шлём."}]
@@ -662,10 +861,35 @@ def _short(f: dict, by_n: dict) -> str:
 def _link(state: dict, f: dict, by_n: dict) -> str:
     """Ссылка на первую новость находки — на странице темы, где она лежит сейчас (исправленная уже переехала).
     У темы из одного издания страницы нет — тогда без ссылки."""
-    sid = by_n[f["news"][0]]["story"]
+    sid = by_n[f["news"][0]]["story"] if f["news"] else f["story"]  # у находки-названия новостей нет — страница темы
     if sid not in state["stories"] or not stories.visible(state, sid):
         return ""
-    return f"{PLOT_URL}{sid}/#n{f['news'][0]}"
+    return f"{PLOT_URL}{sid}/" + (f"#n{f['news'][0]}" if f["news"] else "")
+
+
+def _week_text(w: dict, advice: list[dict]) -> str:
+    """Недельная сводка проверки: сколько читала, сколько чужого нашлось и подтвердилось, что исправлено, откуда
+    ошибки, в каких темах их больше всего; закономерности (советы модели) — по строке."""
+    share = w["flagged"] / max(w["news"], 1) * 100
+    lines = [f"Проверка тем за неделю {w['from'][8:10]}.{w['from'][5:7]}–{w['to'][8:10]}.{w['to'][5:7]} · ≈ ${w['usd']:.2f}",
+             f"Проверок {w['runs']}, прочитано {w['news']} новых новостей.",
+             f"Заподозрено {w['suspected']}, после перепроверки чужих {w['flagged']} — {share:.1f}% новостей"
+             + (f" (неделей раньше {w['prev']:.1f}%)" if w["prev"] is not None else "") + "."]
+    if w["parts"]:
+        lines.append(f"В больших темах чужих частей {w['parts']} ({w['parts_news']} новостей).")
+    lines.append(f"Исправлено само {w['fixed']}, вернули кнопкой {w['undone']}, убрали кнопкой {w['by_hand']}; "
+                 f"раскладчик был против — {w['stay']}.")
+    if w["names"]:
+        lines.append(f"Предложено названий: {w['names']}.")
+    if w["came"]:
+        total = sum(w["came"].values())
+        lines.append("Откуда чужое: " + ", ".join(f"{k} {v * 100 // total}%" for k, v in w["came"].items()) + ".")
+    if w["top"]:
+        lines.append("Больше всего в темах: " + "; ".join(f"«{name}» — {n}" for name, n in w["top"]) + ".")
+    if advice:
+        lines.append("\nЧто повторяется:")
+        lines += [f"• {tip['pattern']} → {tip['change']}" for tip in advice]
+    return "\n".join(lines)
 
 
 def _rows(buttons: list[dict]) -> list[list[dict]]:  # по три в ряд
