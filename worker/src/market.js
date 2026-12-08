@@ -13,7 +13,9 @@
 // Бот: «/poly» — цены кандидатов и что держат игроки из списка; «/poly_here» в любом чате с ботом — слать монитор туда;
 //   «/alert Фриц < 12» — 🔔 один раз, когда цена «Да» кандидата дойдёт до порога (см. alertCommand), KV "market_alerts";
 //   «/focus Гашич 10» — ⭐ свой кандидат (10 — цена входа, ¢): все новости с ним, скачки от FOCUS_JUMP, сделки от FOCUS_BIG,
-//   к скачку — крупные сделки и новости о нём перед ним; KV "market_focus" и "market_focus_news".
+//   к скачку — крупные сделки и новости о нём перед ним; KV "market_focus" и "market_focus_news";
+//   «/order Гашич купить 9 280» — 📌 своя лимитная заявка: цена подошла близко, исполнилась, пропала из стакана (см. watchOrder),
+//   KV "market_orders"; «/wallet 0x…» — свой кошелёк, по его сделкам видно исполнение, KV "market_wallet".
 // Куда: MARKET_CHAT_ID, без него — чат, где сказали «/poly_here» (KV "market_chat"); пока такого нет, монитор молчит, только
 // запоминает увиденное — чат жалоб не засоряем. Состояние — KV "market": какие сделки уже прислали, когда
 // была последняя тревога о цене каждого кандидата, известные кандидаты. Пишем в KV, только когда есть что прислать:
@@ -332,6 +334,22 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
       `мин ${cents(h.min)} · макс ${cents(h.max)} · <a href="${EVENT_URL}/${c.slug}">рынок</a>`);
   });
 
+  // 📌 свои лимитные заявки (/order): цена подошла близко, исполнилась, пропала из стакана
+  const orders = (await env.REPORTS.get("market_orders", "json")) || [];
+  if (orders.length) {
+    const wallet = await env.REPORTS.get("market_wallet");
+    let mine = null; // сделки своего кошелька; null — не знаем (кошелёк не задан или Polymarket не ответил)
+    if (wallet && !blocked) try {
+      await sleep(250);
+      mine = ((await api(`${DATA_API}/activity?user=${wallet}&event_id=${EVENT_ID}&limit=100`)).data || []).filter(t => t.type === "TRADE");
+    } catch (error) {
+      errors.push(error.message);
+    }
+    const before = JSON.stringify(orders);
+    const kept = orders.filter(o => watchOrder(o, cands.get(o.cid), mine, now, top));
+    if (JSON.stringify(kept) !== before) await env.REPORTS.put("market_orders", JSON.stringify(kept));
+  }
+
   messages.unshift(...top);
   // у worker ограничено число запросов за запуск — больше MAX_MESSAGES сообщений не шлём, остальное одной строкой
   const extra = messages.length > MAX_MESSAGES ? messages.splice(MAX_MESSAGES - 1) : [];
@@ -398,9 +416,10 @@ function alertList(alerts, cands) {
 
 // команды /alert, /alerts, /unalert → текст ответа (простой, без HTML)
 export async function alertCommand(env, text) {
-  const [, command, rest = ""] = text.trim().match(/^\/(alerts|unalert|alert|unfocus|focus)(?:@\w+)?\s*([\s\S]*)$/i) || [];
+  const [, command, rest = ""] = text.trim().match(/^\/(alerts|unalert|alert|unfocus|focus|orders|unorder|order|wallet)(?:@\w+)?\s*([\s\S]*)$/i) || [];
   if (!command) return null;
   if (/focus$/i.test(command)) return focusCommand(env, command.toLowerCase(), rest.trim());
+  if (/order|wallet/i.test(command)) return orderCommand(env, command.toLowerCase(), rest.trim());
   const alerts = (await env.REPORTS.get("market_alerts", "json")) || [];
   const cands = await candidates();
   if (/^alerts$/i.test(command) || (/^alert$/i.test(command) && !rest.trim())) {
@@ -471,6 +490,122 @@ async function focusCommand(env, command, rest) {
   return `⭐ ${short(c.name)} — теперь свой: все новости с ним, скачки от 2¢ за час, сделки по нему от $200.\n\n${focusList(list, cands)}`;
 }
 
+// свои лимитные заявки на «Да» (/order): {id, cid, name, side "BUY"|"SELL", cents, size, at, seen, near, filled, fills, gone}.
+// Близко — когда до цены заявки осталось не больше near(): для покупки смотрим лучшую цену продажи (ask), для продажи — покупки
+// (bid); повторяем, только если цена отошла на вдвое большее и вернулась. Пока заявка на покупку по P стоит, лучший bid ≥ P
+// (на продажу — ask ≤ P): увидев это хоть раз (seen), а потом bid < P, знаем, что заявки в стакане больше нет. Исполнилась или
+// её отменили, точно скажут только сделки своего кошелька (/wallet), их ищем по цене заявки
+const near = p => Math.max(1, Math.round(p * 0.05));
+const orderName = o => `${o.side === "BUY" ? "купить" : "продать"} ДА по ${o.cents}¢${o.size ? ` × ${o.size}` : ""}`;
+const GONE_WAIT = 4 * 60; // сделка появляется в activity не сразу: с кошельком ждём её ещё два запуска
+
+// → false, если заявку больше не отслеживаем; сообщения кладёт в out
+export function watchOrder(o, c, mine, now, out) {
+  if (!c) return true; // кандидата нет в ответе gamma — подождём
+  const p = o.cents / 100;
+  const link = `${quotes(c)} · <a href="${EVENT_URL}/${c.slug}">рынок</a>`;
+  const head = `📌 <b>${esc(short(c.name))}</b>: заявка «${orderName(o)}»`;
+
+  // исполнение по сделкам своего кошелька (мейкер получает ровно цену заявки — допуск на округление)
+  const fills = (mine || []).filter(t => t.condition_id === o.cid && isYes(t) && t.side === o.side && t.timestamp >= o.at - 60 &&
+    Math.abs(t.price - p) < 0.0015 && !(o.fills || []).includes(tradeKey(t)));
+  if (fills.length) {
+    const size = fills.reduce((s, t) => s + t.size, 0);
+    o.filled = (o.filled || 0) + size;
+    o.fills = [...(o.fills || []), ...fills.map(tradeKey)].slice(-50);
+    const all = o.size && o.filled >= o.size * 0.99;
+    out.push(`✅ ${head} ${all ? "исполнилась" : "исполнилась частично"}\n` +
+      `${Math.round(size).toLocaleString("ru-RU")} долей = ${usd(size * p)}` +
+      (o.size ? ` · всего ${Math.round(o.filled).toLocaleString("ru-RU")} из ${o.size}` : "") + `\n${link}`);
+    if (all) return false;
+  }
+
+  // в стакане ли ещё заявка
+  const top = o.side === "BUY" ? c.bid : c.ask;
+  if (top) {
+    const there = o.side === "BUY" ? top >= p - 0.0005 : top <= p + 0.0005;
+    if (there) {
+      o.seen = true;
+      delete o.gone;
+    } else if (o.seen) {
+      o.gone = o.gone || now;
+      if (mine && now - o.gone < GONE_WAIT) return true;
+      const best = `лучшая заявка на ${o.side === "BUY" ? "покупку" : "продажу"} теперь ${cents(top)}`;
+      if (o.filled && !o.size) out.push(`✅ ${head} больше не в стакане — ${best}. Исполнилось ${Math.round(o.filled)} долей\n${link}`);
+      else if (mine) out.push(`❔ ${head} больше не в стакане — ${best}. ${o.filled ? `Исполнилось ${Math.round(o.filled)}${o.size ? ` из ${o.size}` : ""}, остальное,` : "Сделок вашего кошелька по ней нет —"} похоже, отменили\n${link}`);
+      else out.push(`❗ ${head} больше не в стакане — ${best}: исполнилась или её отменили\n${link}\n<i>Точно скажу, если задать кошелёк: /wallet 0x…</i>`);
+      return false;
+    }
+  }
+
+  // цена подошла близко
+  const other = o.side === "BUY" ? c.ask : c.bid; // по чему её исполнят
+  if (!other) return true;
+  const gap = Math.round(Math.abs(other - p) * 1000) / 10;
+  if (!o.near && gap <= near(o.cents)) {
+    o.near = true;
+    out.push(`🎯 ${head} — до неё ${gap ? `${gap}¢` : "0¢, вот-вот исполнится"}\n${link}`);
+  } else if (o.near && gap > 2 * near(o.cents)) {
+    o.near = false;
+  }
+  return true;
+}
+
+function orderList(orders, cands, wallet) {
+  const list = orders.length ? "📌 Свои заявки:\n" + orders.map((o, i) => {
+    const c = cands.get(o.cid);
+    const filled = o.filled ? `, исполнено ${Math.round(o.filled)}` : "";
+    return `${i + 1}. ${short(o.name)}: ${orderName(o)}${c ? ` (сейчас ${quotes(c)})` : ""}${filled}`;
+  }).join("\n") : "Своих заявок нет";
+  return list + (orders.length && !wallet ? "\nКошелёк не задан — исполнение вижу только по стакану (/wallet 0x…)" : "");
+}
+
+const ORDER_HELP = "Своя лимитная заявка на «Да» (📌): сообщу, когда цена подойдёт к ней на 1¢ (у дорогих — на 5% цены), " +
+  "когда исполнится и если пропадёт из стакана.\n/order Гашич купить 9 280 — купить «Да» по 9¢, 280 долей (доли можно не писать)\n" +
+  "/order Шошкич продать 60 100 — продать «Да» по 60¢\n/order Гашич 9 — купить или продать, пойму по текущей цене\n" +
+  "/orders — список, /unorder 2 — убрать вторую, /unorder all — все\n" +
+  "/wallet 0x… — адрес своего профиля Polymarket (polymarket.com/profile/0x…): по его сделкам точно видно исполнение";
+
+async function orderCommand(env, command, rest) {
+  const orders = (await env.REPORTS.get("market_orders", "json")) || [];
+  const wallet = await env.REPORTS.get("market_wallet");
+  const save = list => env.REPORTS.put("market_orders", JSON.stringify(list));
+  if (command === "wallet") {
+    const w = rest.match(/0x[0-9a-f]{40}/i)?.[0];
+    if (!w) return `Кошелёк: ${wallet || "не задан"}.\n/wallet 0x… — адрес из ссылки на свой профиль polymarket.com/profile/0x…`;
+    await env.REPORTS.put("market_wallet", w.toLowerCase());
+    return `Кошелёк задан: ${w.toLowerCase()}. Исполнение заявок теперь смотрю по его сделкам.`;
+  }
+  const cands = await candidates();
+  if (command === "orders" || !rest) return command === "order" ? `${ORDER_HELP}\n\n${orderList(orders, cands, wallet)}` : orderList(orders, cands, wallet);
+  if (command === "unorder") {
+    if (/^(all|все|всё)$/i.test(rest)) {
+      await save([]);
+      return "Все заявки убраны (на Polymarket они остались — здесь только слежка)";
+    }
+    const n = Number(rest);
+    if (!Number.isInteger(n) || n < 1 || n > orders.length) return `Нет такого номера.\n\n${orderList(orders, cands, wallet)}`;
+    orders.splice(n - 1, 1);
+    await save(orders);
+    return `Убрала.\n\n${orderList(orders, cands, wallet)}`;
+  }
+  const m = rest.match(/^(.+?)\s+(?:(купить|купи|покупка|buy|продать|продай|продажа|sell)\s+)?(\d+(?:[.,]\d+)?)\s*[¢%]?(?:\s+(?:[x×*]\s*)?(\d+(?:[.,]\d+)?))?$/i);
+  if (!m) return ORDER_HELP;
+  const found = findCandidate(cands, m[1]);
+  if (!found.length) return `Не нашла кандидата «${m[1].trim()}».\n\n${ORDER_HELP}`;
+  if (found.length > 1) return `«${m[1].trim()}» — это кто: ${found.map(([, c]) => short(c.name)).join(", ")}?`;
+  const [cid, c] = found[0];
+  const value = Number(m[3].replace(",", "."));
+  if (!(value > 0 && value < 100)) return "Цена — в центах, от 0 до 100";
+  const side = m[2] ? (/^(куп|пок|buy)/i.test(m[2]) ? "BUY" : "SELL") : value < c.price * 100 ? "BUY" : "SELL";
+  const size = m[4] ? Number(m[4].replace(",", ".")) : null;
+  const order = { id: Date.now(), cid, name: c.name, side, cents: value, size, at: Math.floor(Date.now() / 1000) };
+  const list = [...orders, order];
+  await save(list);
+  return `📌 Слежу: ${short(c.name)} — ${orderName(order)}. Сейчас ${quotes(c)}. Напишу, когда до заявки останется ` +
+    `${near(value)}¢, когда исполнится и если пропадёт из стакана.\n\n${orderList(list, cands, wallet)}`;
+}
+
 // POST /market — новости от сборки
 export async function marketNews(request, env, telegram) {
   const body = await request.json();
@@ -530,6 +665,7 @@ export async function marketStatus(env) {
   const cands = await candidates();
   const alerts = env ? (await env.REPORTS.get("market_alerts", "json")) || [] : [];
   const focus = env ? (await env.REPORTS.get("market_focus", "json")) || [] : [];
+  const orders = env ? (await env.REPORTS.get("market_orders", "json")) || [] : [];
   const rows = await serial(PLAYERS, async ({ nick, w }) => {
     const { data = [] } = await api(`${DATA_API}/positions?user=${w}&event_id=${EVENT_ID}&limit=100`);
     const held = data.filter(x => (x.current_value || 0) >= 20).sort((a, b) => b.current_value - a.current_value);
@@ -552,6 +688,7 @@ export async function marketStatus(env) {
     held.length ? `<b>Позиции игроков из списка</b> (от $20)\n${held.join("\n")}` : failed ? "" : "Игроки из списка сейчас ничего не держат",
     early.length ? `🕵️ <b>Возможные инсайдеры</b>\n${early.join("\n")}` : "",
     alerts.length ? esc(alertList(alerts, cands)) : "",
+    orders.length ? esc(orderList(orders, cands, true)) : "",
     failed ? `<i>Не загрузились позиции ${failed} из ${PLAYERS.length} игроков: Polymarket ограничил запросы, повторите /poly через минуту</i>` : "",
   ].filter(Boolean).join("\n\n");
 }
