@@ -57,6 +57,17 @@ STALE = timedelta(minutes=45)  # пост, который не дошёл до T
 KEEP = timedelta(days=7)
 SHOWN = 5  # сколько новостей каждой стороны за WINDOW видит модель: самые типичные, по одной на издание
 BEFORE = 6  # и сколько новостей темы до вспышки — что было известно раньше
+# 08.12 в 17:19 ушла молния «Минздрав распорядился освободить ГАК на Вишеградской» — эвакуации было больше недели
+# (s18101, с 30.11, 250 новостей). Раскладка открыла для новостей дня новую тему (s22339), и модель видела тему
+# без прошлого: before пуст, posted пуст. Поэтому к каждой вспышке — похожие темы (related): их начало, что писали и
+# что канал о них постил. Похожие — голосованием соседей: для каждой новости вспышки RELATED_K ближайших новостей
+# других тем (e5, как в раскладке); тема с долей голосов от RELATED_SHARE — похожая. Сходство средних векторов не
+# годится: у e5 почти всё ≈ 0.9, и «Эвакуация ГАК» выходила похожей на выборы и гололёд. Замер на 178 вспышках
+# 04–08.12: ГАК — 0.90, повтор REM — 0.93–0.98, а случайные соседи в основном ниже 0.4. Решает модель, а не код:
+# от 0.85 бывают и разные события (смерти актёра и министра — 0.93)
+RELATED = 2
+RELATED_K = 5
+RELATED_SHARE = 0.5
 FEEDBACK = 30
 SIDES = ["independent", "mainstream", "state", "progov"]
 # под каждой молнией — отсылка к вечерней сводке: канал срочного приводит читателей в Daily
@@ -67,7 +78,9 @@ EFFORT = "medium"
 
 PROMPT = """Ты дежурный редактор Telegram-канала срочных новостей Сербии на русском языке. Читатели — русскоязычные люди, живущие в Сербии: россияне, белорусы, украинцы и другие. Вечером у них есть отдельная сводка дня, поэтому сюда — только то, что нужно узнать сейчас, а не вечером. Лишний пост раздражает, пропуск обесценивает канал. Если сомневаешься — не срочно.
 
-Вход — JSON: candidates — темы, о которых за последний час резко начали писать сербские издания, id вида C…: name — название темы; outlets_hour — сколько изданий написали за час; age_hours — сколько часов тема идёт; hour — новости за последний час по сторонам (independent — критичные к правящей партии SNS, mainstream — крупные порталы, state — государственные СМИ, progov — близкие к SNS), в квадратных скобках номер; before — что писали в этой теме раньше; posted — что канал уже отправлял об этой теме и сколько минут назад. Ещё: recent — все посты канала за последние 36 часов, о любой теме, со временем; night — сейчас ночь; posted_today — сколько срочных постов уже было сегодня (предел 3); editor — поправки редактора канала к прошлым решениям: учитывай их как прецеденты, они важнее общих правил.
+Главное — событие должно случиться сейчас, в последние часы. Прежде чем решать, найди, когда случилось главное, о чём пишут в hour: сверь с before, related и их since. Заголовки часто пересказывают прошлое как новое («Минздрав рассказал, когда узнал о трещинах: вот почему роженицы были вынуждены переехать», «что известно о задержании»). Если главное — эвакуация, задержание, решение, авария — случилось раньше, а за час добавились реакции, объяснения, требования комитетов и депутатов, отчёты, заявления, — это развитие старой ситуации, а не новое событие: no. Тема может быть молодой (age_hours мал), а ситуация — старой: смотри related. 08.12 канал отправил «Минздрав распорядился освободить ГАК на Вишеградской» — эвакуацию недельной давности, потому что её новости дня попали в новую тему. Это ложная молния, так нельзя.
+
+Вход — JSON: candidates — темы, о которых за последний час резко начали писать сербские издания, id вида C…: name — название темы; outlets_hour — сколько изданий написали за час; age_hours — сколько часов тема идёт; hour — новости за последний час по сторонам (independent — критичные к правящей партии SNS, mainstream — крупные порталы, state — государственные СМИ, progov — близкие к SNS), в квадратных скобках номер; before — что писали в этой теме раньше; posted — что канал уже отправлял об этой теме и сколько минут назад; related — другие темы, похожие на эту вспышку: часто это та же ситуация, разрезанная на несколько тем, — since (с какого дня и часа тема идёт), news (сколько в ней новостей), before и posted, как у самой темы. Ещё: recent — все посты канала за последние 36 часов, о любой теме, со временем; night — сейчас ночь; posted_today — сколько срочных постов уже было сегодня (предел 3); editor — поправки редактора канала к прошлым решениям: учитывай их как прецеденты, они важнее общих правил. Поправка «пропустил — это было срочно» говорит, какие события срочны, на будущее; само пропущенное событие уже старое — не отправляй его позже, даже если канал о нём не писал.
 
 Срочно (urgent) — новое событие, которое меняет повседневную жизнь человека в Сербии или касается его безопасности:
 - решения власти, которые касаются жизни людей: цены, тарифы, налоги, зарплаты, пенсии, законы и правила, которые вступают в силу, отставка правительства или премьера, назначение выборов;
@@ -90,7 +103,7 @@ PROMPT = """Ты дежурный редактор Telegram-канала сро�
 Чем больше постов уже было сегодня, тем выше планка. Ночью — только исключительное.
 
 Для каждого кандидата верни: id; level — no, urgent или exceptional; reason — почему, одной короткой фразой (её прочитает редактор). Для urgent и exceptional ещё:
-- text — молния: что произошло, одна-две фразы до 260 знаков, факты, которые подтверждают разные стороны, без оценок и без «срочно»/«внимание». Имена — как принято по-русски («Вучич», «Скупщина»), сербские названия изданий и партий — латиницей. Начинай с конкретного нового: что именно случилось и где. Не пересказывай вчерашнее и то, что уже есть в recent. Отключение пиши так: что отключено, в каких районах (названия, а не «в нескольких районах»), с какого времени, когда обещают дать. Если в recent есть пост о похожем, текст должен сразу показать отличие (другой район, другая служба), чтобы не читался как повтор;
+- text — молния: что произошло, одна-две фразы до 260 знаков, факты, которые подтверждают разные стороны, без оценок и без «срочно»/«внимание». Имена — как принято по-русски («Вучич», «Скупщина»), сербские названия изданий и партий — латиницей. Начинай с конкретного нового: что именно случилось и где. Не пересказывай вчерашнее, то, что уже есть в recent, и то, что было в before и related, — старое не подавай как новое. Отключение пиши так: что отключено, в каких районах (названия, а не «в нескольких районах»), с какого времени, когда обещают дать. Если в recent есть пост о похожем, текст должен сразу показать отличие (другой район, другая служба), чтобы не читался как повтор;
 - picks — 2–3 новости из hour для ссылок: {side, pick}, по возможности разных сторон, самые информативные; не видео и не «онлайн»-ленты.
 Если два кандидата — про одно событие, срочным отметь только один."""
 SCHEMA = {
@@ -181,6 +194,30 @@ def by_side(state: dict, vectors: dict, urls: list[str]) -> dict[str, list[str]]
     return {s: v for s, v in sides.items() if v}
 
 
+def related(state: dict, vectors: dict, found: list[tuple[str, list[str]]], now: str) -> dict[str, list[str]]:
+    """Сюжет вспышки → другие темы о той же ситуации, самые похожие первыми, не больше RELATED. Каждая новость вспышки
+    голосует за темы своих RELATED_K ближайших соседей среди новостей других тем, вышедших до now."""
+    owner = {u: sid for sid, story in state["stories"].items() for u in story["urls"]}
+    have = [u for u in vectors if u in owner and state["items"][u]["seen"] <= now]
+    if not have:
+        return {}
+    m = np.stack([vectors[u] for u in have]).astype(np.float32)
+    own = np.array([owner[u] for u in have])
+    out = {}
+    for sid, urls in found:
+        mine = own == sid
+        votes, n = {}, 0
+        for u in urls:
+            if u not in vectors:
+                continue
+            n += RELATED_K
+            sim = np.where(mine, -1.0, m @ np.asarray(vectors[u], dtype=np.float32))
+            for i in np.argpartition(-sim, RELATED_K)[:RELATED_K]:
+                votes[own[i]] = votes.get(own[i], 0) + 1
+        out[sid] = [o for o, v in sorted(votes.items(), key=lambda x: -x[1]) if n and v / n >= RELATED_SHARE][:RELATED]
+    return out
+
+
 def name_of(state: dict, sid: str, urls: list[str]) -> str:
     return state.get("names", {}).get(sid) or state["items"][urls[0]].get("what") or state["items"][urls[0]]["title"]
 
@@ -191,10 +228,12 @@ def line(state: dict, u: str) -> str:
 
 
 def request_of(state: dict, vectors: dict, found: list[tuple[str, list[str]]], live: dict, now: str, tz,
-               feedback: list[dict]) -> str:
+               feedback: list[dict], rel: dict | None = None) -> str:
     t = datetime.fromisoformat(now)
     day = local_day(now, tz)
     ago = lambda p: int((t - datetime.fromisoformat(p["t"])).total_seconds() // 60)
+    since = lambda sid: datetime.fromisoformat(state["stories"][sid]["created"]).astimezone(tz).strftime("%d.%m %H:%M")
+    posted = lambda sid: [f'{ago(p)} мин назад: {p["text"]}' for p in live["posts"] if p["sid"] == sid and p.get("sent")]
     out = []
     for k, (sid, urls) in enumerate(found):
         story = state["stories"][sid]
@@ -206,7 +245,12 @@ def request_of(state: dict, vectors: dict, found: list[tuple[str, list[str]]], l
             "hour": {s: [f"[{i}] {line(state, u)}" for i, u in enumerate(news)]
                      for s, news in by_side(state, vectors, urls).items()},
             "before": [line(state, u) for u in typical(vectors, earlier[-60:])[:BEFORE]],
-            "posted": [f'{ago(p)} мин назад: {p["text"]}' for p in live["posts"] if p["sid"] == sid and p.get("sent")],
+            "posted": posted(sid),
+            "related": [{"name": name_of(state, other, state["stories"][other]["urls"]), "since": since(other),
+                         "news": len(state["stories"][other]["urls"]),
+                         "before": [line(state, u) for u in typical(vectors, state["stories"][other]["urls"][-60:])[:BEFORE]],
+                         "posted": posted(other)}
+                        for other in (rel or {}).get(sid, [])],
         })
     editor = []
     for f in feedback[-FEEDBACK:]:
@@ -299,7 +343,8 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
 
     feedback = (translate.reports_api(None, "live") or {}).get("feedback", [])
     client = anthropic.Anthropic(max_retries=translate.API_RETRIES)
-    answer, usage = stories.ask_model(client, PROMPT, request_of(state, vectors, found, live, now, tz, feedback),
+    rel = related(state, vectors, found, now)
+    answer, usage = stories.ask_model(client, PROMPT, request_of(state, vectors, found, live, now, tz, feedback, rel),
                                       SCHEMA, EFFORT, MODEL, PRICE)
     spend("срочное", usage)
     night = is_night(now, tz)
