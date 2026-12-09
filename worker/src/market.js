@@ -264,12 +264,14 @@ function leaders(cands, n) {
   return [...cands.values()].sort((a, b) => b.price - a.price).slice(0, n).map(c => `${esc(short(c.name))} ${cents(c.price)}`).join(" · ");
 }
 
-// таблица моноширинным шрифтом: фамилия, «Да», изменение за сутки в центах
-function table(cands, n) {
+// цены для /poly: лидеры строкой на кандидата («Шошкич 49¢ · за сутки +40¢»), остальные — одной строкой.
+// Не таблица: моноширинная таблица на телефоне переносилась и не читалась
+function table(cands, n, lines = 5) {
   const top = [...cands.values()].sort((a, b) => b.price - a.price).slice(0, n);
-  const width = Math.max(...top.map(c => short(c.name).length));
-  const rows = top.map(c => `${short(c.name).padEnd(width)} ${cents(c.price).padStart(5)} ${Math.abs(c.day) >= 0.005 ? points(c.day).padStart(4) : ""}`);
-  return `<pre>${esc(["".padEnd(width) + "   «Да» сутки", ...rows].join("\n"))}</pre>`;
+  const day = c => Math.abs(c.day) >= 0.005 ? ` · за сутки ${points(c.day)}¢` : "";
+  const rows = top.slice(0, lines).map(c => `<b>${esc(short(c.name))}</b> ${cents(c.price)}${day(c)}`);
+  const rest = top.slice(lines).map(c => `${esc(short(c.name))} ${cents(c.price)}`).join(" · ");
+  return [...rows, rest && `<i>Ещё: ${rest}</i>`].filter(Boolean).join("\n");
 }
 
 const tradeKey = t => `${t.transaction_hash}:${t.proxy_wallet}:${t.token_id}:${t.size}`;
