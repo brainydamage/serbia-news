@@ -154,6 +154,40 @@ VERIFY_SHOWN = 4  # сколько новостей находки перепр�
 VERIFY_BATCH = 10  # находок в одном запросе
 NAME_MAX = 80
 
+# Дубли в топе (09.12): склейка сравнивает темы попарно и только похожие по словам (MERGE_SIM), а раскладка открывает
+# новую тему, если прежняя не нашлась среди похожих. Тема, связанная с другой причиной, а не словами, так и остаётся
+# отдельной: 08.12 «Взлом электронного дневника» (прокуратура по заявлению Tesla Software) открылась без кандидатов рядом
+# с «Сбоем esDnevnik», а склейка сочла их разными — по типичным новостям сбоя («не работает») взлом не виден.
+# Теперь Sonnet видит весь топ разом, у каждой темы — новости от первой до последней, и называет пары об одной
+# ситуации. Склеиваем сами (кнопка «Вернуть» — unmerge); если обе темы большие — только предлагаем
+DUPS_PROMPT = f"""Ты ищешь дубли среди тем главной страницы агрегатора новостей о Сербии. {stories.RULES}
+
+Одна ситуация могла распасться на две темы: раскладка открыла новую, не найдя прежнюю среди похожих по словам, а склейка, сравнивая темы попарно, связи не увидела — она бывает видна только по причине (взлом вызвал сбой, решение вызвало протест, задержание — продолжение дела), а не по словам и не по названиям.
+Вход — JSON: stories — самые горячие темы сейчас, id вида S…: name — название; event — ситуация (если определена); whole — у большой темы: самые типичные её новости за всё время, её ситуация — вся тема по name и whole, а не первый эпизод; news — её новости от первой до последней (дата время UTC: что произошло).
+Верни pairs — пары тем об одной ситуации: a и b — их id; сначала event_a и event_b — ситуация каждой одной фразой, потом link — как они связаны:
+{stories.LINKS}
+why — одной фразой, что их связывает. Нужны только пары с same, development, consequence или reaction. Общий участник, ведомство, партия, место или однотипный случай по другому поводу — не дубль. Дублей нет — пустой pairs."""
+
+DUPS_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "pairs": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"a": {"type": "string"}, "b": {"type": "string"}, "event_a": {"type": "string"},
+                               "event_b": {"type": "string"},
+                               "link": {"type": "string", "enum": list(stories.LINK_ENUM)}, "why": {"type": "string"}},
+                "required": ["a", "b", "event_a", "event_b", "link", "why"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["pairs"],
+    "additionalProperties": False,
+}
+DUPS_NEWS = 5  # новостей каждой темы — от первой до последней, равномерно
+
 AUDIT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -358,8 +392,24 @@ def prepare(state: dict, slot: str, now: str, vectors: dict | None = None) -> tu
     for sid in big:
         content, orders[sid] = parts_request(state, sid, vectors)
         calls.append((PARTS_PROMPT, content, PARTS_SCHEMA, AUDIT_EFFORT, AUDIT_MODEL, AUDIT_PRICE))
+    page = [sid for sid in stories.hot(state, now) if sid in state["stories"]]  # дубли — среди тем страницы сейчас
+    if len(page) >= 2:
+        calls.append((DUPS_PROMPT, dups_request(state, page, vectors), DUPS_SCHEMA, AUDIT_EFFORT, AUDIT_MODEL, AUDIT_PRICE))
     return calls, {"day": slot, "sids": sids, "chunks": chunks, "sizes": sizes(state, chunks, now),
-                   "big": big, "orders": orders}
+                   "big": big, "orders": orders, "page": page if len(page) >= 2 else []}
+
+
+def dups_request(state: dict, page: list[str], vectors: dict | None = None) -> str:
+    """Запрос поиска дублей: темы страницы, у каждой — название, ситуация и DUPS_NEWS новостей от первой до последней
+    (у большой ещё whole): причина, связывающая две темы, бывает только в первых новостях («подозревают взлом»)."""
+    items, out = state["items"], []
+    for k, sid in enumerate(page):
+        urls = state["stories"][sid]["urls"]
+        step = max((len(urls) - 1) / (DUPS_NEWS - 1), 1)
+        picked = list(dict.fromkeys(urls[min(round(j * step), len(urls) - 1)] for j in range(min(DUPS_NEWS, len(urls)))))
+        out.append({"id": f"S{k}"} | theme_view(state, sid, vectors)
+                   | {"news": [f"{stories._when(items[u]['seen'])}: {items[u].get('what') or items[u]['title']}" for u in picked]})
+    return json.dumps({"stories": out}, ensure_ascii=False)
 
 
 def finish(state: dict, sent: dict, answers: dict[int, dict], usd: float, ask, vectors: dict, now: str) -> dict:
@@ -439,6 +489,10 @@ def finish(state: dict, sent: dict, answers: dict[int, dict], usd: float, ask, v
         if f["sure"] and not f.get("stay") and share <= AUTO_SHARE:
             _fix(state, f, now, vectors)
             fixed += len(f["done"]["moves"])
+    dups = _dups(state, sent, answers, day)
+    for f in dups:
+        if f["sure"]:
+            _fix(state, f, now, vectors)
 
     advice, weekly = [], slot[11:13] == ADVICE_AT[1] and datetime.fromisoformat(day).weekday() == ADVICE_AT[0]
     if weekly and len(state["audit_errors"]) >= 3:
@@ -447,7 +501,7 @@ def finish(state: dict, sent: dict, answers: dict[int, dict], usd: float, ask, v
                             AUDIT_EFFORT, AUDIT_MODEL, AUDIT_PRICE)
         usd += usage["usd"]
         advice = answer["advice"]
-    found += names
+    found += names + dups
     before = state.get("audit_found", {}).get(day, [])
     for k, f in enumerate(found, len(before) + 1):  # номера подряд за день: кнопка знает только день
         f["id"] = k
@@ -465,7 +519,9 @@ def finish(state: dict, sent: dict, answers: dict[int, dict], usd: float, ask, v
                                            "paths": dict(paths), "big": len(big),
                                            "parts": len(real_parts), "parts_news": sum(len(f["news"]) for f in real_parts),
                                            "parts_suspected": len(parts_found),
-                                           "names": len(names), "fixed": fixed, "usd": round(usd, 4)}
+                                           "names": len(names), "fixed": fixed,
+                                           "dups": len(dups), "dups_merged": sum("done" in f for f in dups),
+                                           "usd": round(usd, 4)}
     state["audits"] = dict(sorted(state["audits"].items())[-AUDIT_DAYS * len(AUDIT_HOURS):])
     return {"found": found, "advice": advice, "week": week_stats(state, day) if weekly else None}
 
@@ -558,6 +614,39 @@ def place(state: dict, found: list[dict], vectors: dict, ask) -> float:
     return usd
 
 
+def _dups(state: dict, sent: dict, answers: dict[int, dict], day: str) -> list[dict]:
+    """Находки-дубли по ответу DUPS_PROMPT (он — последний запрос проверки): пары тем страницы, связанные одной
+    ситуацией (KEEP_LINKS). Остаётся старшая тема, как в склейке; тема — не больше чем в одной паре за проход; пары,
+    разделённые руками (apart), — мимо. f["sure"] — склеиваем сами, кроме пары двух больших тем: её только предлагаем,
+    и одну и ту же пару — не чаще раза в AUDIT_DAYS (state["dups_asked"])."""
+    page = sent.get("page", [])
+    answer = answers.get(len(sent["chunks"]) + len(sent.get("big", []))) if page else None
+    if not answer:
+        return []
+    asked = state.setdefault("dups_asked", {})
+    old = (datetime.fromisoformat(day) - timedelta(days=AUDIT_DAYS)).date().isoformat()
+    state["dups_asked"] = asked = {k: d for k, d in asked.items() if d > old}
+    out, used = [], set()
+    for p in answer["pairs"]:
+        ia, ib = p["a"][1:], p["b"][1:]
+        if p["link"] not in stories.KEEP_LINKS or not (ia.isdigit() and ib.isdigit()):
+            continue
+        if int(ia) == int(ib) or max(int(ia), int(ib)) >= len(page):
+            continue
+        a, b = sorted((page[int(ia)], page[int(ib)]), key=lambda sid: int(sid[1:]) if sid[1:].isdigit() else 0)
+        if a not in state["stories"] or b not in state["stories"] or {a, b} & used or stories._apart(state, a, b):
+            continue
+        sure = not (stories.is_big(state, a) and stories.is_big(state, b))
+        if not sure and f"{a}|{b}" in asked:
+            continue
+        used |= {a, b}
+        asked[f"{a}|{b}"] = day
+        out.append({"story": a, "kind": "dup", "gone": b, "news": [], "into": _name(state, a), "old": _name(state, b),
+                    "event": f"{p['event_a'].strip()} | {p['event_b'].strip()}", "link": p["link"],
+                    "why": p["why"].strip(), "sure": sure})
+    return out
+
+
 def verify(state: dict, found: list[dict], vectors: dict | None, ask) -> float:
     """Перепроверка находок (VERIFY_PROMPT): у каждой — до VERIFY_SHOWN новостей, повод и связь с ситуацией темы.
     f["confirmed"] — большинство перепроверенных новостей уходит (связь не из KEEP_LINKS); уверенной находка остаётся,
@@ -636,7 +725,7 @@ def week_stats(state: dict, day: str) -> dict:
     now, prev = runs(0), runs(7)
     lo = (end - timedelta(days=6)).date().isoformat()
     found = [f for d, v in state.get("audit_found", {}).items() if d >= lo for f in v]
-    real = [f for f in found if f.get("kind") != "name" and f.get("confirmed", True)]
+    real = [f for f in found if f.get("kind") not in ("name", "dup") and f.get("confirmed", True)]
     stories_ = Counter()
     for f in real:
         stories_[_name(state, f["story"])] += len(f["news"])
@@ -651,8 +740,9 @@ def week_stats(state: dict, day: str) -> dict:
             "suspected": sum(a.get("suspected", a.get("flagged", 0)) for a in now), "flagged": total(now, "flagged"),
             "parts": total(now, "parts"), "parts_news": total(now, "parts_news"), "fixed": total(now, "fixed"),
             "stay": total(now, "stay"), "names": total(now, "names"),
+            "dups": total(now, "dups"), "dups_merged": total(now, "dups_merged"),
             "undone": sum(1 for f in found if "undone" in f),
-            "by_hand": sum(1 for f in found if "done" in f and not f.get("sure") and f.get("kind") != "name"),
+            "by_hand": sum(1 for f in found if "done" in f and not f.get("sure") and f.get("kind") not in ("name", "dup")),
             "prev": (total(prev, "flagged") / max(total(prev, "news"), 1) * 100)
             if prev and all("suspected" in a for a in prev) else None,
             "came": dict(came.most_common()), "top": stories_.most_common(3)}
@@ -685,6 +775,17 @@ def _fix(state: dict, f: dict, now: str, vectors: dict | None = None) -> str:
     by_n = {it["n"]: u for u, it in items.items() if it.get("story")}
     source = f["story"]
     label = f"{f['id']}: " if "id" in f else ""
+    if f.get("kind") == "dup":  # дубль — как /merge: тема gone целиком в тему story; «Вернуть» — unmerge
+        gone = f["gone"]
+        if source not in state["stories"] or gone not in state["stories"]:
+            return f"{label}одной из тем {source}, {gone} уже нет"
+        if stories._apart(state, source, gone):
+            return f"{label}{gone} и {source} разделены руками — не склеиваю"
+        size = len(state["stories"][gone]["urls"])
+        stories.join(state, source, gone, now, f["event"], f["link"])
+        state["merge_again"] = sorted(set(state.get("merge_again", [])) | {source})
+        f["done"] = {"t": now, "how": "dup", "to": source, "moves": [], "apart": []}
+        return f"{label}{gone} ({size} новостей) влит в {source}"
     if f.get("kind") == "name":  # название — как rename с названием: закреплено, модель его не меняет
         if source not in state["stories"]:
             return f"{label}темы {source} уже нет"
@@ -734,6 +835,12 @@ def _undo(state: dict, f: dict, now: str) -> str:
     """Вернуть исправленную находку: новости — в тему и часть, откуда их вынесли; запреты склейки, добавленные
     исправлением, — снять."""
     items, back = state["items"], []
+    if f["done"]["how"] == "dup":
+        f["undone"] = now
+        if not any(m["gone"] == f["gone"] for m in state.get("merges", [])):
+            return f"{f['id']}: склейки {f['gone']} в журнале нет"
+        sid = stories.unmerge(state, f["gone"], now)
+        return f"{f['id']}: «{f['old']}» снова отдельной темой ({sid}), склейка её с {f['story']} не соединит"
     if f["done"]["how"] == "name":
         sid, was, pinned = f["story"], f["done"]["was"], f["done"]["pinned"]
         f["undone"] = now
@@ -796,9 +903,10 @@ def report(state: dict, slot: str, result: dict) -> list[dict]:
     # отклонённые перепроверкой и те, где раскладчик за то, что на месте (две модели разошлись), — не показываем:
     # 08.12 из 8 таких ни одна не была ошибкой. Они — в итогах (state["audits"]) и в недельной сводке
     names = [f for f in found if f.get("kind") == "name" and "done" not in f]
-    found = [f for f in found if f.get("kind") != "name" and f.get("confirmed", True) and not f.get("stay")]
+    dups = [f for f in found if f.get("kind") == "dup"]
+    found = [f for f in found if f.get("kind") not in ("name", "dup") and f.get("confirmed", True) and not f.get("stay")]
     messages = []
-    if found or names:
+    if found or names or dups:
         before = [v for d, v in sorted(state["audits"].items()) if d < slot and "suspected" in v]
         share = a["flagged"] / max(a["news"], 1) * 100
         head = (f"Проверка тем {day[8:10]}.{day[5:7]}, {slot[11:13]}:00 · ≈ ${a['usd']:.2f}\n"
@@ -823,6 +931,20 @@ def report(state: dict, slot: str, result: dict) -> list[dict]:
                 k += 1
                 lines.append((f"{k}. «{_name(state, f['story'])}»: {_short(f, by_n)} — {f['why']}",
                                {"text": f"Убрать {k}", "data": f"fix:{day}:{f['id']}"}, _link(state, f, by_n)))
+        if [f for f in dups if "done" in f]:
+            lines.append(("\nСклеила дубли в топе — ошиблась, нажми «Вернуть»:", None, ""))
+            for f in dups:
+                if "done" in f:
+                    k += 1
+                    lines.append((f"{k}. «{f['old']}» → «{f['into']}» — {f['why']}",
+                                   {"text": f"Вернуть {k}", "data": f"fix:{day}:{f['id']}"}, _link(state, f, by_n)))
+        if [f for f in dups if "done" not in f]:
+            lines.append(("\nПохоже на дубли, но обе темы большие — склеить?", None, ""))
+            for f in dups:
+                if "done" not in f:
+                    k += 1
+                    lines.append((f"{k}. «{f['old']}» и «{f['into']}» — {f['why']}",
+                                   {"text": f"Склеить {k}", "data": f"fix:{day}:{f['id']}"}, _link(state, f, by_n)))
         if names:
             lines.append(("\nНазвание уже темы — новости на месте, а название их не покрывает:", None, ""))
             for f in names:
@@ -881,6 +1003,8 @@ def _week_text(w: dict, advice: list[dict]) -> str:
                  f"раскладчик был против — {w['stay']}.")
     if w["names"]:
         lines.append(f"Предложено названий: {w['names']}.")
+    if w["dups"]:
+        lines.append(f"Дублей в топе: {w['dups']}, склеено само {w['dups_merged']}.")
     if w["came"]:
         total = sum(w["came"].values())
         lines.append("Откуда чужое: " + ", ".join(f"{k} {v * 100 // total}%" for k, v in w["came"].items()) + ".")

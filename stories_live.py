@@ -412,7 +412,7 @@ def step_of(system: str) -> str:
     return {stories.SYSTEM_PROMPT: "раскладка", stories.RECHECK_PROMPT: "перепроверка", stories.MERGE_PROMPT: "склейка",
             stories.LINES_PROMPT: "деление", NAME_PROMPT: "имена", stories.CARD_PROMPT: "карточки",
             stories_audit.AUDIT_PROMPT: "аудит", stories_audit.PARTS_PROMPT: "аудит", stories_audit.PLACE_PROMPT: "аудит",
-            stories_audit.ADVICE_PROMPT: "аудит", stories_audit.VERIFY_PROMPT: "аудит", SR_HEAD_PROMPT: "заголовки sr", SLUG_PROMPT: "адреса", EPISODE_PROMPT: "эпизоды", EPISODE_ASSIGN_PROMPT: "эпизоды",
+            stories_audit.ADVICE_PROMPT: "аудит", stories_audit.VERIFY_PROMPT: "аудит", stories_audit.DUPS_PROMPT: "аудит", SR_HEAD_PROMPT: "заголовки sr", SLUG_PROMPT: "адреса", EPISODE_PROMPT: "эпизоды", EPISODE_ASSIGN_PROMPT: "эпизоды",
             SUMMARY_PROMPT: "итоги"}.get(system, "другое")
 
 
