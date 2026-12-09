@@ -9,7 +9,8 @@
 //   🚨 новая история о выборе премьера (POST /market от сборки) — одна строка на тему, пересказы её же — уже нет;
 //   🆕 на рынке появился новый кандидат (Polymarket переименовал заготовку «Person X» — так 26.10 появился Саичич).
 // Тихо, сводкой (🗞) в DIGEST_HOURS по Белграду, не ночью: цены лидеров и своих за время с прошлой сводки, что купили и
-//   продали 👤 и 🕵️ (activity — история, копить не нужно), новости по темам: о выборе премьера и со своими кандидатами.
+//   продали 👤 и 🕵️ (activity — история, копить не нужно), новости по темам: о выборе премьера и со своими кандидатами,
+//   сделки бумажной копии игрока (📝, /copy — paper.js, свой cron).
 // POST /market {items: [{url, source, title, ru, date, mentions, selection, story}]} — от сборки (build.py, market_news.py)
 //   после разбора тем: story — тема сайта, по ней пересказы одной новости склеиваются.
 // Бот: «/poly» — цены кандидатов и что держат игроки из списка; «/poly_here» в любом чате с ботом — слать монитор туда;
@@ -23,6 +24,8 @@
 // тревога о цене своего кандидата, уровни кандидатов (levels), прошлая сводка (digest), известные кандидаты. Новости для
 // сводки — KV "market_digest_news", объявленные темы — "market_stories". Пишем в KV, только когда что-то поменялось:
 // лимит записей KV общий с остальным worker.
+
+import { paperLines } from "./paper.js";
 
 const EVENT_ID = "655483";
 const EVENT_URL = "https://polymarket.com/event/next-prime-minister-of-serbia-20260629223938642";
@@ -432,7 +435,8 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
   // 🗞 сводка — тихо. Без цен (Polymarket не ответил) не шлём: следующий запуск в этот же час попробует снова
   if (due && prices.size && !blocked && (!unloaded || local.minute >= 30) && await marketChat(env)) {
     const news = ((await env.REPORTS.get("market_digest_news", "json")) || []).filter(n => n.at > from);
-    await send(env, telegram, digestText({ cands, prices, focused, results, news, from, now }), true);
+    const paper = await paperLines(env, from).catch(error => (errors.push(error.message), []));
+    await send(env, telegram, digestText({ cands, prices, focused, results, news, paper, from, now }), true);
     digest = { slot, at: now };
   }
 
@@ -448,7 +452,7 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
 }
 
 // 🗞 сводка: цены своих и лидеров за период, сделки игроков по строке, новости по теме на строку
-function digestText({ cands, prices, focused, results, news, from, now }) {
+function digestText({ cands, prices, focused, results, news, paper = [], from, now }) {
   const unloaded = results.filter(r => r.status !== "fulfilled").length;
   const head = `🗞 <b>Сводка с ${belgrade(from).time}</b> · <a href="${EVENT_URL}">рынок</a>`;
   // цены: свои — первыми, потом лидеры (до 5), у кого есть история
@@ -509,6 +513,7 @@ function digestText({ cands, prices, focused, results, news, from, now }) {
     players.length ? `<b>Игроки</b>\n${players.slice(0, 10).map(p => p.text).join("\n")}` : "Игроки из списка не торговали",
     unloaded ? `<i>Не загрузились сделки ${unloaded} из ${PLAYERS.length} игроков: Polymarket ограничил запросы</i>` : "",
     lines.length ? `<b>Новости</b> (${stories.length} ${themes(stories.length)})\n${lines.map(l => l.text).join("\n")}` : "",
+    paper.length ? `<b>Бумажная копия</b> · итог — /copies\n${paper.join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
 }
 
@@ -854,3 +859,6 @@ export async function marketStatus(env) {
     failed ? `<i>Не загрузились позиции ${failed} из ${PLAYERS.length} игроков: Polymarket ограничил запросы, повторите /poly через минуту</i>` : "",
   ].filter(Boolean).join("\n\n");
 }
+
+// для бумажной копии (paper.js)
+export { send, esc, cents, usd, belgrade, profile };

@@ -19,4 +19,4 @@ id = "70b68a9d0dcd4a6fa758ff1e81aeba71"
 
 # монитор Polymarket «Следующий премьер Сербии» (market.js)
 [triggers]
-crons = ["*/2 * * * *"]
+crons = ["*/2 * * * *", "*/5 * * * *"] # монитор рынка (market.js) и бумажная копия игрока (paper.js, PAPER_CRON в index.js)

@@ -47,6 +47,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import COSTS_PAGE from "./costs.html";
 import { marketTick, marketNews, marketStatus, marketChat, bindChat, alertCommand } from "./market.js";
+import { paperTick, copyCommand } from "./paper.js";
 
 const ORIGINS = ["https://vestomat.rs", "http://localhost:8765"];
 const DATA_URL = "https://vestomat.rs/data.json";
@@ -114,6 +115,9 @@ const GLOSSARY_HELP = [
   "", "/silent — какие ленты сейчас числятся молчащими или не открываются",
 ].join("\n");
 
+// cron бумажной копии (paper.js) — тот же, что второй в wrangler.toml
+const PAPER_CRON = "*/5 * * * *";
+
 export default {
   async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
@@ -169,8 +173,13 @@ export default {
     return json({ error: "not found" }, 404);
   },
 
-  // монитор Polymarket «Следующий премьер Сербии» (market.js): cron в wrangler.toml
+  // монитор Polymarket «Следующий премьер Сербии» (market.js) и бумажная копия игрока (paper.js): cron в wrangler.toml.
+  // У каждого cron свой запуск — и свой лимит в 50 запросов наружу: монитор его почти выбирает, копии нужен свой
   async scheduled(controller, env, ctx) {
+    if (controller.cron === PAPER_CRON) {
+      ctx.waitUntil(paperTick(env, telegram).catch(error => console.log("paper tick:", error.message)));
+      return;
+    }
     ctx.waitUntil(marketTick(env, telegram).catch(error => console.log("market tick:", error.message)));
   },
 };
@@ -773,7 +782,7 @@ async function telegramUpdate(request, env) {
     return json({ ok: true });
   }
   const here = String(message.chat?.id);
-  const marketCommand = /^\/(poly|alerts?|unalert|focus|unfocus|orders?|unorder|wallet)(@\w+)?(\s|$)/i.test(message.text.trim());
+  const marketCommand = /^\/(poly|alerts?|unalert|focus|unfocus|orders?|unorder|wallet|copy|copies|uncopy)(@\w+)?(\s|$)/i.test(message.text.trim());
   const pollChat = marketCommand && here === String(await marketChat(env));
   if (here !== String(env.TELEGRAM_CHAT_ID) && !pollChat) return json({ ok: true });
   const reply = text => telegram(env, "sendMessage", { text, reply_parameters: { message_id: message.message_id } });
@@ -791,6 +800,17 @@ async function telegramUpdate(request, env) {
       text = `Polymarket не ответил: ${error.message}`;
     }
     await telegram(env, "sendMessage", { chat_id: message.chat.id, text: text.slice(0, 4000), parse_mode: "HTML",
+      link_preview_options: { is_disabled: true }, reply_parameters: { message_id: message.message_id } });
+    return json({ ok: true });
+  }
+  if (/^\/(copy|copies|uncopy)(@\w+)?(\s|$)/i.test(message.text.trim())) {
+    let text;
+    try {
+      text = await copyCommand(env, message.text);
+    } catch (error) {
+      text = `Не получилось: ${error.message}`;
+    }
+    if (text) await telegram(env, "sendMessage", { chat_id: message.chat.id, text: text.slice(0, 4000), parse_mode: "HTML",
       link_preview_options: { is_disabled: true }, reply_parameters: { message_id: message.message_id } });
     return json({ ok: true });
   }
