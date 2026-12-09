@@ -2,12 +2,16 @@
 
 Каждая сборка берёт из архива новости, впервые увиденные в этой сборке, отбирает те, что о выборе премьера (мандатара)
 или упоминают кандидатов с рынка, и шлёт их в worker (POST /market) с пометками: какие кандидаты (mentions) и о выборе ли
-премьера (selection). Worker присылает в Telegram новости о выборе и все упоминания отмеченных кандидатов (/focus). Ошибка здесь сборку не роняет.
+премьера (selection), а также темой сайта (story), если сюжеты её уже дали: build.py зовёт send после разбора тем. Worker
+сразу присылает новую тему о выборе премьера (одной строкой, пересказы её же — нет), остальное — в сводку раз в 3 часа.
+Ошибка здесь сборку не роняет.
 """
 
+import json
 import re
 import sys
 import traceback
+from pathlib import Path
 
 from translate import reports_api
 
@@ -60,6 +64,16 @@ ELSEWHERE = re.compile(
     r"|španij|шпаниј|испани|hrvatsk|хрватск|хорвати|bih\b|бих\b|izrael|израел|израил|likud|ликуд|ajzenkot|ајзенкот",
     re.IGNORECASE)
 LIMIT = 20  # за сборку — не больше стольких: остальное уже видно по ним
+STORIES = Path(__file__).parent / "cache" / "stories.json"  # состояние сюжетов (stories_live.STATE_FILE)
+
+
+def story_of() -> dict:
+    """url → тема сайта (sNNN). Нет файла или он битый — пусто: тогда worker склеит пересказы по похожим заголовкам."""
+    try:
+        items = json.loads(STORIES.read_text("utf-8")).get("items", {})
+    except (OSError, ValueError):
+        return {}
+    return {url: it["story"] for url, it in items.items() if isinstance(it, dict) and it.get("story")}
 
 
 def text_of(entry: dict) -> str:
@@ -98,9 +112,11 @@ def send(archive: dict, since: str) -> None:
         if not fresh:
             return
         fresh.sort(key=lambda x: x[1].get("date") or x[1]["seen"])
+        story = story_of()
         items = [{
             "url": url, "source": a.get("source", ""), "title": a.get("title", ""),
             "ru": (a.get("ru") or {}).get("title", ""), "date": a.get("date"), "mentions": names, "selection": sel,
+            "story": story.get(url),
         } for url, a, names, sel in fresh[-LIMIT:]]
         print(f"Монитор Polymarket: {len(items)} новостей о выборе премьера и кандидатах", file=sys.stderr)
         reports_api({"items": items}, "market")

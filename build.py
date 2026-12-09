@@ -1057,9 +1057,6 @@ def main() -> int:
     fresh = {r["feed"] for r in results if not r["error"] and r["feed"] not in skip}
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
     archive = update_archive(results, fresh)
-    # личный монитор Polymarket по Шошкичу (worker/src/market.js): новые новости о нём и о выборе премьера — в Telegram
-    import market_news
-    market_news.send(archive, started)
     print(f"Архив новостей: {len(archive)} за {ARCHIVE_DAYS} дн.", file=sys.stderr)
     track_days(results, previous, archive)
     for r in results:
@@ -1088,6 +1085,10 @@ def main() -> int:
         print(f"Сюжеты пропущены: {exc}", file=sys.stderr)
     else:
         stories_live.safe_run(archive, {s["id"]: s["title_ru"] for s in config["sections"]})
+    # личный монитор Polymarket (worker/src/market.js): новые новости о выборе премьера и кандидатах — после сюжетов, чтобы
+    # у каждой была тема: по ней монитор склеивает пересказы одной истории (с 09.12; до того слал каждый пересказ)
+    import market_news
+    market_news.send(archive, started)
 
     # раздел, который прячется сам («hide_stale_hours»; до 30.11.2026 так прятался Reddit, сейчас таких нет), сторож не
     # трогает: что его ленты не открываются, уже видно по сайту, а 30.11 бот слал про Reddit по сообщению на сабреддит.
