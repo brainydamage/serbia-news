@@ -210,7 +210,7 @@ function belgrade(now) {
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(now * 1000));
   const get = type => parts.find(p => p.type === type).value;
-  return { day: `${get("year")}-${get("month")}-${get("day")}`, hour: Number(get("hour")), time: `${get("hour")}:${get("minute")}` };
+  return { day: `${get("year")}-${get("month")}-${get("day")}`, hour: Number(get("hour")), minute: Number(get("minute")), time: `${get("hour")}:${get("minute")}` };
 }
 
 const isYes = t => (t.outcome || (t.outcome_index === 0 ? "Yes" : "No")) === "Yes";
@@ -232,13 +232,31 @@ function tradeBlock(g, cands) {
     `   ${Math.round(size).toLocaleString("ru-RU")} долей по ${cents(usdc / size)}${range} = ${usd(usdc)}${now}`;
 }
 
-function summarize(trades, cands) {
+function summarize(trades, cands, note = () => "") {
   const groups = new Map();
   for (const t of [...trades].sort((a, b) => a.timestamp - b.timestamp)) {
     const key = `${t.condition_id}:${t.side}:${t.outcome}`;
     groups.set(key, [...(groups.get(key) || []), t]);
   }
-  return [...groups.values()].map(g => tradeBlock(g, cands));
+  return [...groups.values()].map(g => tradeBlock(g, cands) + note(g));
+}
+
+// к сделке инсайдера — что у него с этим исходом теперь (positions): у продажи — по чём покупал, сколько заработал на ней и
+// сколько осталось, у покупки — сколько держит. 09.12 Jvgysk продал Гашича на $2 190, и из сообщения было не понять, вышел
+// он или снял прибыль (снял: продал половину, купленную по 13¢)
+function positionNote(positions) {
+  return g => {
+    const t = g[0];
+    const p = positions.find(x => x.condition_id === t.condition_id && x.outcome === t.outcome);
+    if (!p) return t.side === "SELL" ? "\n   вышел полностью" : "";
+    const left = Math.round(p.current_size || 0);
+    if (t.side === "BUY") return `\n   теперь держит ${left.toLocaleString("ru-RU")} долей по средней ${cents(p.avg_price)}`;
+    const size = g.reduce((s, x) => s + x.size, 0), got = g.reduce((s, x) => s + (x.usdc_size ?? x.size * x.price), 0);
+    const profit = got - size * p.avg_price;
+    const share = Math.round(size / (size + left) * 100);
+    return `\n   покупал по ${cents(p.avg_price)}: ${profit >= 0 ? "+" : "−"}${usd(Math.abs(profit))} на этой продаже · ` +
+      (left ? `продал ${share}%, осталось ${left.toLocaleString("ru-RU")} долей` : "вышел полностью");
+  };
 }
 
 // «Василевич-Благоевич 22¢ · Шошкич 15¢ · Фриц 14¢»
@@ -305,18 +323,31 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
   // сделки игроков из списка (activity — со сделками по лимитным заявкам, которых нет в ленте сделок рынка). Сразу —
   // только 🕵️ от INSIDER_USD; остальное увидит сводка: activity — история, её не надо копить
   const results = await serial(PLAYERS, ({ w }) => api(`${DATA_API}/activity?user=${w}&event_id=${EVENT_ID}&limit=100`));
-  results.forEach((r, i) => {
-    if (r.status !== "fulfilled") return errors.push(r.reason?.message);
+  for (const [i, r] of results.entries()) {
+    if (r.status !== "fulfilled") {
+      errors.push(r.reason?.message);
+      continue;
+    }
     const { nick, w, insider } = PLAYERS[i];
-    if (!insider) return;
+    if (!insider) continue;
     const trades = (r.value.data || []).filter(t => t.type === "TRADE" && t.timestamp >= since && !seen.has(tradeKey(t)));
-    if (!trades.length) return;
+    if (!trades.length) continue;
     fresh.push(...trades.map(tradeKey));
     const total = trades.reduce((s, t) => s + (t.usdc_size ?? 0), 0);
-    if (total < INSIDER_USD) return;
-    top.push([`🕵️ <b>Возможный инсайдер</b> · ${profile(w, nick)} · ${usd(total)}`, ...summarize(trades, cands)].join("\n"));
-  });
+    if (total < INSIDER_USD) continue;
+    let positions = null;
+    try {
+      positions = (await api(`${DATA_API}/positions?user=${w}&event_id=${EVENT_ID}&limit=100`)).data || [];
+    } catch (error) {
+      errors.push(error.message);
+    }
+    top.push([`🕵️ <b>Возможный инсайдер</b> · ${profile(w, nick)} · ${usd(total)}`,
+      ...summarize(trades, cands, positions ? positionNote(positions) : undefined)].join("\n"));
+  }
   const blocked = errors.some(e => String(e).startsWith(BLOCKED));
+  // сводке нужны сделки всех игроков: если часть не загрузилась (429), ждём следующего запуска, но не дольше получаса —
+  // 09.12 в 09:01 сводка сказала «игроки не торговали», а Jvgysk в 08:31 продал Гашича на $2 190
+  const unloaded = results.filter(r => r.status !== "fulfilled").length;
 
   // лента сделок события — только к скачку своего кандидата (крупные сделки перед ним): берём, когда понадобится
   let feed = null;
@@ -397,7 +428,7 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
   for (const text of messages) await send(env, telegram, text);
 
   // 🗞 сводка — тихо. Без цен (Polymarket не ответил) не шлём: следующий запуск в этот же час попробует снова
-  if (due && prices.size && !blocked && await marketChat(env)) {
+  if (due && prices.size && !blocked && (!unloaded || local.minute >= 30) && await marketChat(env)) {
     const news = ((await env.REPORTS.get("market_digest_news", "json")) || []).filter(n => n.at > from);
     await send(env, telegram, digestText({ cands, prices, focused, results, news, from, now }), true);
     digest = { slot, at: now };
@@ -416,20 +447,20 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
 
 // 🗞 сводка: цены своих и лидеров за период, сделки игроков по строке, новости по теме на строку
 function digestText({ cands, prices, focused, results, news, from, now }) {
+  const unloaded = results.filter(r => r.status !== "fulfilled").length;
   const head = `🗞 <b>Сводка с ${belgrade(from).time}</b> · <a href="${EVENT_URL}">рынок</a>`;
   // цены: свои — первыми, потом лидеры (до 5), у кого есть история
   const ids = [...focused.keys(), ...[...cands.entries()].filter(([id]) => !focused.has(id) && prices.has(id))
     .sort((a, b) => b[1].price - a[1].price).slice(0, 5).map(([id]) => id)].filter(id => prices.has(id));
-  const label = id => `${focused.has(id) ? "⭐" : ""}${short(cands.get(id).name)}`;
-  const width = Math.max(...ids.map(id => label(id).length), 4);
+  // строкой на кандидата, без таблицы: моноширинная таблица на телефоне переносилась и не читалась
   const rows = ids.map(id => {
-    const h = prices.get(id);
-    const d = h.now - h.ago;
-    return `${label(id).padEnd(width)} ${cents(h.now).padStart(5)} ${Math.abs(d) >= 0.005 ? points(d).padStart(4) : ""}`;
+    const c = cands.get(id), h = prices.get(id), f = focused.get(id);
+    const d = c.price - h.ago; // «сейчас» — цена Polymarket, как в /poly и в остальных сообщениях
+    const move = Math.abs(d) >= 0.005 ? ` (${points(d)}¢)` : "";
+    const pct = f?.entry ? Math.round((c.price * 100 / f.entry - 1) * 100) : 0;
+    const entry = f?.entry ? ` · вход ${f.entry}¢: ${pct >= 0 ? "+" : "−"}${Math.abs(pct)}%` : "";
+    return `${f ? "⭐ " : ""}<b>${esc(short(c.name))}</b> ${cents(c.price)}${move}${entry}`;
   });
-  const mine = [...focused.entries()].map(([id, f]) => [short(cands.get(id).name), yours(cands.get(id), f).trim()])
-    .filter(([, t]) => t).map(([name, t]) => `⭐ ${esc(name)}: ${t}`);
-  const table_ = `<pre>${esc(["".padEnd(width) + "   «Да» за период", ...rows].join("\n"))}</pre>`;
 
   // игроки: по строке на игрока — что и по чём купил или продал за период
   const players = [];
@@ -472,8 +503,9 @@ function digestText({ cands, prices, focused, results, news, from, now }) {
 
   return [
     head,
-    table_ + (mine.length ? `\n${mine.join("\n")}` : ""),
+    `<b>«Да» и сдвиг за период</b>\n${rows.join("\n")}`,
     players.length ? `<b>Игроки</b>\n${players.slice(0, 10).map(p => p.text).join("\n")}` : "Игроки из списка не торговали",
+    unloaded ? `<i>Не загрузились сделки ${unloaded} из ${PLAYERS.length} игроков: Polymarket ограничил запросы</i>` : "",
     lines.length ? `<b>Новости</b> (${stories.length} ${themes(stories.length)})\n${lines.map(l => l.text).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
 }
