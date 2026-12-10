@@ -115,8 +115,9 @@ const GLOSSARY_HELP = [
   "", "/silent — какие ленты сейчас числятся молчащими или не открываются",
 ].join("\n");
 
-// cron бумажной копии (paper.js) — тот же, что второй в wrangler.toml
-const PAPER_CRON = "* * * * *";
+// cron монитора (market.js) — первый в wrangler.toml; любой другой — бумажная копия (paper.js). Не наоборот: новый cron
+// Cloudflare включает не сразу, и старое расписание копии ещё минуты запускается — монитор от этого не должен дублироваться
+const MARKET_CRON = "*/2 * * * *";
 
 export default {
   async fetch(request, env, ctx) {
@@ -176,7 +177,7 @@ export default {
   // монитор Polymarket «Следующий премьер Сербии» (market.js) и бумажная копия игрока (paper.js): cron в wrangler.toml.
   // У каждого cron свой запуск — и свой лимит в 50 запросов наружу: монитор его почти выбирает, копии нужен свой
   async scheduled(controller, env, ctx) {
-    if (controller.cron === PAPER_CRON) {
+    if (controller.cron !== MARKET_CRON) {
       ctx.waitUntil(paperTick(env, telegram).catch(error => console.log("paper tick:", error.message)));
       return;
     }
