@@ -116,7 +116,7 @@ const GLOSSARY_HELP = [
 ].join("\n");
 
 // cron бумажной копии (paper.js) — тот же, что второй в wrangler.toml
-const PAPER_CRON = "*/5 * * * *";
+const PAPER_CRON = "* * * * *";
 
 export default {
   async fetch(request, env, ctx) {

@@ -1,19 +1,24 @@
 // 📝 Бумажная копия игрока Polymarket (с 09.12.2026): проверить без денег, приносит ли копирование «шаг в шаг» хоть что-то.
 // На каждую сделку выбранного игрока — на любом рынке, не только сербском — записываем, по какой цене купили или продали бы
-// мы, увидев её с опозданием DELAY: по стакану в этот момент (берём продавцов по очереди, как настоящая покупка по рынку),
+// бот, увидев её с опозданием DELAY: по стакану в этот момент (берём продавцов по очереди, как настоящая покупка по рынку),
 // и сколько это сейчас стоит. Рядом — то же по его цене: разница и есть цена опоздания. Комиссии Polymarket не считаем.
+// С 10.12 — как будет у настоящего бота (покупать будет он, а не руками): опоздание 2 минуты, а не 10; потолок цены — не дороже
+// его цены на CAP¢ (продаём — не дешевле на столько же), берём из стакана только до потолка; лимиты в деньгах — на сделку,
+// за день по Белграду и всего вложено (минус выручка продаж). Что не влезло — пропуск с причиной: так видно, сколько они режут.
 // Размер: доля от его сделки (по умолчанию 1%: его $1 000 → наши $10) или постоянная сумма на сделку. Продаёт он часть —
 // продаём ту же часть своей бумажной позиции; то, что он купил до начала копии, не трогаем.
-// Cron — свой (wrangler.toml, каждые 5 минут): у монитора (market.js) запросов за запуск и так почти 50, а их больше нельзя.
+// Cron — свой (wrangler.toml, каждую минуту): у монитора (market.js) запросов за запуск и так почти 50, а их больше нельзя.
 // Итог — /copies в любой момент, недельный — в воскресенье в 21 по Белграду; сделки копии — строкой в сводке монитора.
-// Состояние — KV "market_copy": {players, pending (ждут DELAY), pos (бумажные позиции), log (сделки копии), week}.
+// Состояние — KV "market_copy": {players, pending (ждут DELAY), pos (бумажные позиции), log (сделки копии), week,
+// limits ({trade, day, total, cap} — /copy limit, /copy cap; нет — LIMITS)}.
 
 import { WATCH, INSIDERS, send, esc, cents, usd, belgrade, profile } from "./market.js";
 
 const DATA_API = "https://data-api.polymarket.com/v2";
 const GAMMA_API = "https://gamma-api.polymarket.com";
 const CLOB_API = "https://clob.polymarket.com";
-const DELAY = 10 * 60; // столько проходит, пока сделку увидят и повторят руками (сводка и вовсе раз в 3 часа)
+const DELAY = 2 * 60; // бот видит сделку не сразу: Polymarket показывает её в истории с задержкой, cron — раз в минуту
+const LIMITS = { trade: 20, day: 50, total: 200, cap: 2 }; // $ на сделку, $ за день, $ всего; cap — ¢ сверх его цены
 const MIN_USD = 1; // меньше Polymarket не даст купить
 const MAX_PLAYERS = 4; // запросов: по одному на игрока, по одному на исполнение и на продажи игрока
 const MAX_FILLS = 20; // исполнений за запуск (стакан — запрос на каждое), остальные — в следующий
@@ -106,7 +111,11 @@ export async function paperTick(env, telegram, now = Math.floor(Date.now() / 100
     }
   }
 
-  // исполнение: по стакану в момент «увидели и повторили»
+  // исполнение: по стакану в момент «увидели и повторили», не дороже потолка и в пределах лимитов
+  const limits = { ...LIMITS, ...(state.limits || {}) };
+  const today = belgrade(now).day;
+  let spentToday = state.log.filter(l => l.side === "BUY" && l.usd && belgrade(l.at).day === today).reduce((s, l) => s + l.usd, 0);
+  let invested = Object.values(state.pos).reduce((s, q) => s + q.spent - q.got, 0);
   const due = state.pending.filter(x => x.due <= now).slice(0, MAX_FILLS);
   for (const x of due) {
     const p = state.players.find(q => q.w === x.w);
@@ -125,15 +134,26 @@ export async function paperTick(env, telegram, now = Math.floor(Date.now() / 100
       book = { asks: [], bids: [] }; // рынок закрыт или стакана нет уже час — сделку не повторить
     }
     state.pending.splice(state.pending.indexOf(x), 1);
-    const entry = { at: now, ts: x.ts, w: x.w, token: x.token, nick: x.nick, side: x.side, title: x.title, outcome: x.outcome, his, his_usd: x.his_usd };
+    const entry = { at: now, ts: x.ts, w: x.w, token: x.token, nick: x.nick, side: x.side, title: x.title, outcome: x.outcome, his,
+      his_usd: x.his_usd, delay: now - x.ts };
+    const cap = limits.cap / 100;
     if (x.side === "BUY") {
-      const want = p ? Math.max(MIN_USD, p.mode === "usd" ? p.k : x.his_usd * p.k / 100) : 0;
-      const asks = (book.asks || []).map(a => ({ price: +a.price, size: +a.size })).sort((a, b) => a.price - b.price);
-      const got = want ? walk(asks, want, true) : { shares: 0, usd: 0 };
-      if (got.shares < 0.01) {
-        state.log.unshift({ ...entry, skip: "в стакане не было продавцов" });
+      const share = p ? (p.mode === "usd" ? p.k : x.his_usd * p.k / 100) : 0;
+      const room = Math.min(limits.trade, limits.day - spentToday, limits.total - invested);
+      const want = Math.min(Math.max(MIN_USD, share), room);
+      if (!p || want < MIN_USD) {
+        state.log.unshift({ ...entry, skip: room < MIN_USD ? (limits.total - invested < MIN_USD ? `лимит всего ($${limits.total})` : `лимит за день ($${limits.day})`) : "копия снята" });
         continue;
       }
+      const all = (book.asks || []).map(a => ({ price: +a.price, size: +a.size })).sort((a, b) => a.price - b.price);
+      const asks = all.filter(a => a.price <= his + cap + 1e-9);
+      const got = walk(asks, want, true);
+      if (got.shares < 0.01) {
+        state.log.unshift({ ...entry, skip: all.length ? `продавцы дороже потолка ${cents(his + cap)} (от ${cents(all[0].price)})` : "в стакане не было продавцов" });
+        continue;
+      }
+      spentToday += got.usd;
+      invested += got.usd;
       // spent — вложено, got — выручено продажами, shares — осталось; his_* — то же, будь цены его
       const q = state.pos[id] ||= { w: x.w, nick: x.nick, token: x.token, cid: x.cid, outcome: x.outcome, title: x.title, slug: x.slug,
         spent: 0, shares: 0, got: 0, his_shares: 0, his_got: 0, opened: now };
@@ -147,12 +167,14 @@ export async function paperTick(env, telegram, now = Math.floor(Date.now() / 100
         continue;
       }
       const frac = x.frac ?? 1;
-      const bids = (book.bids || []).map(a => ({ price: +a.price, size: +a.size })).sort((a, b) => b.price - a.price);
+      const all = (book.bids || []).map(a => ({ price: +a.price, size: +a.size })).sort((a, b) => b.price - a.price);
+      const bids = all.filter(a => a.price >= his - cap - 1e-9); // как лимитная заявка: не дешевле его цены минус потолок
       const got = walk(bids, pos.shares * frac, false);
       if (got.shares < 0.01) {
-        state.log.unshift({ ...entry, skip: "в стакане не было покупателей" });
+        state.log.unshift({ ...entry, skip: all.length ? `покупатели дешевле ${cents(Math.max(0, his - cap))} (до ${cents(all[0].price)}) — держим` : "в стакане не было покупателей — держим" });
         continue;
       }
+      invested -= got.usd;
       const hisShares = pos.his_shares * frac;
       pos.got += got.usd;
       pos.shares -= got.shares;
@@ -205,7 +227,9 @@ async function report(state, now) {
     const log = state.log.filter(l => l.w === p.w);
     const skipped = log.filter(l => l.skip).length;
     const days = Math.max(1, Math.round((now - p.since) / 86400));
-    const head = `📝 <b>Бумажная копия</b> ${profile(p.w, p.nick)} · ${days} дн. · ${sizeText(p)}, через ${DELAY / 60} мин`;
+    const delays = log.filter(l => l.delay).map(l => l.delay);
+    const lag = delays.length ? Math.round(delays.reduce((s, d) => s + d, 0) / delays.length / 60) : DELAY / 60;
+    const head = `📝 <b>Бумажная копия</b> ${profile(p.w, p.nick)} · ${days} дн. · ${sizeText(p)}, опоздание ~${lag} мин`;
     const rows = all.filter(x => x.w === p.w).map(x => {
       const pr = price.get(x.token);
       const mark = pr?.p ?? 0;
@@ -224,10 +248,24 @@ async function report(state, now) {
       `По его ценам было бы ${signed(hisGain)}${pct(hisGain, spent)} — опоздание ${hisGain >= gain ? "стоило" : "принесло"} ${money(hisGain - gain)}`,
       `Рынков: ${rows.length - closed} открыто, ${closed} закрылось`,
       rows.length > 1 ? `Лучшая: ${line(sorted[0])}\nХудшая: ${line(sorted.at(-1))}` : `Сделка: ${line(sorted[0])}`,
-    ].join("\n");
+      skipped ? `Пропущено: ${reasons(log)}` : "",
+    ].filter(Boolean).join("\n");
   });
-  return [...blocks, "<i>«Сейчас» — по цене рынка, без комиссий; закрытые рынки — по итогу. Это проверка, а не совет копировать.</i>"].join("\n\n");
+  return [...blocks, limitsText({ ...LIMITS, ...(state.limits || {}) }),
+    "<i>«Сейчас» — по цене рынка, без комиссий; закрытые рынки — по итогу. Это проверка, а не совет копировать.</i>"].join("\n\n");
 }
+
+// «лимит за день — 3, продавцы дороже потолка — 2»: причина без цен
+function reasons(log) {
+  const counts = new Map();
+  for (const l of log.filter(x => x.skip)) {
+    const key = l.skip.replace(/\s*[\(\d$¢].*$/, "").replace(/ —.*$/, "");
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(k)} — ${n}`).join(", ");
+}
+
+const limitsText = l => `Лимиты: $${l.trade} на сделку, $${l.day} в день, $${l.total} всего · потолок цены — его цена +${l.cap}¢`;
 
 // сделки копии за период — строкой для сводки монитора (market.js)
 export async function paperLines(env, from) {
@@ -242,9 +280,11 @@ export async function paperLines(env, from) {
 }
 
 const COPY_HELP = "📝 Бумажная копия игрока: на каждую его сделку на любом рынке запишу, по какой цене повторили бы вы " +
-  `через ${DELAY / 60} минут (по стакану), и посчитаю, сколько бы это принесло — без денег.\n` +
+  `через ${DELAY / 60} минуты, как бот (по стакану, не дороже потолка, в пределах лимитов), и посчитаю, сколько бы это принесло — без денег.\n` +
   "/copy gohst — копировать (1% от его сделок: его $1 000 → ваши $10)\n/copy gohst 5% — другой процент\n" +
   "/copy gohst $10 — постоянно $10 на сделку\n/copy 0x… ник — по адресу кошелька\n" +
+  "/copy limit 20 50 200 — лимиты: $ на сделку, $ в день, $ всего (минус выручка продаж)\n" +
+  "/copy cap 2 — потолок: покупать не дороже его цены +2¢, продавать не дешевле −2¢\n" +
   "/copies — итог сейчас (каждое воскресенье в 21 — сам)\n/uncopy gohst — перестать, итог останется до /uncopy all";
 
 // ник → кошелёк: из списков монитора, адрес 0x… или поиск профиля Polymarket по нику
@@ -271,7 +311,21 @@ export async function copyCommand(env, text, now = Math.floor(Date.now() / 1000)
     : "Сейчас никого не копирую";
   const c = command.toLowerCase();
   if (c === "copies") return state.players.length || Object.keys(state.pos).length ? report(state, now) : `${esc(COPY_HELP)}\n\n${list()}`;
-  if (c === "copy" && !rest.trim()) return `${esc(COPY_HELP)}\n\n${list()}`;
+  const limits = { ...LIMITS, ...(state.limits || {}) };
+  if (c === "copy" && !rest.trim()) return `${esc(COPY_HELP)}\n\n${list()}\n${limitsText(limits)}`;
+  const set = rest.trim().match(/^(limits?|лимиты?|cap|потолок)\s*([\d.,\s$¢]*)$/i);
+  if (c === "copy" && set) {
+    const nums = (set[2].match(/\d+(?:[.,]\d+)?/g) || []).map(n => Number(n.replace(",", ".")));
+    if (/^(cap|потолок)/i.test(set[1])) {
+      if (nums.length !== 1 || nums[0] > 50) return `${limitsText(limits)}\n/copy cap 2 — потолок в центах сверх его цены`;
+      state.limits = { ...limits, cap: nums[0] };
+    } else {
+      if (nums.length !== 3 || nums.some(n => n < 1)) return `${limitsText(limits)}\n/copy limit 20 50 200 — $ на сделку, $ в день, $ всего`;
+      state.limits = { ...limits, trade: nums[0], day: nums[1], total: nums[2] };
+    }
+    await save();
+    return limitsText(state.limits);
+  }
   if (c === "uncopy") {
     if (/^(all|все|всё|всех)$/i.test(rest.trim())) {
       await env.REPORTS.put(KEY, JSON.stringify({ players: [], pending: [], pos: {}, log: [] }));
@@ -302,5 +356,5 @@ export async function copyCommand(env, text, now = Math.floor(Date.now() / 1000)
   state.players.push({ ...who, mode, k, since: now, seen: [] });
   await save();
   return `📝 Копирую ${profile(who.w, who.nick)}: ${sizeText({ mode, k })}, с этой минуты. Каждую его сделку повторю на бумаге через ` +
-    `${DELAY / 60} минут по стакану. Сделки — в сводке, итог — /copies и по воскресеньям в 21.`;
+    `${DELAY / 60} минуты по стакану, как бот. Сделки — в сводке, итог — /copies и по воскресеньям в 21.\n${limitsText(limits)}`;
 }
