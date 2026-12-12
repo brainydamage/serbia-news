@@ -58,7 +58,7 @@ WAIT_TRANSLATION = timedelta(minutes=20)
 # учредительного заседания Скупщины и та на странице «началась 5 ноября». В ленте сайта такие новости остаются
 LATE = timedelta(days=3)
 # константы stories.py, которые не меняют раскладку, — не в отпечатке: их правка не раскладывает всё заново
-NOT_RULES = {"LINES_STEP", "MERGE_EVERY"}
+NOT_RULES = {"LINES_STEP", "MERGE_EVERY", "MERGE_AGAIN_EVERY"}
 # прежние отпечатки, при которых раскладку не пересобираем — новые правила действуют на следующие новости:
 # 93f151fd03 — до 13.11, когда перепроверку больших сюжетов перевели с роста в 1.5 раза на LINES_STEP;
 # dfadd2988f — до 13.11, когда склейка стала называть общее событие пары (event);
@@ -782,7 +782,7 @@ def run(archive: dict, sections: dict) -> None:
     started, step = time.monotonic(), max(len(items) // 10, 1)  # большая раскладка — в лог примерно каждые 10%
     for seen, group in sorted(builds.items()):
         decided += stories.update(state, group, seen, vectors, ask, later=not rebuilt)["decided"]
-        if stories.merge_due(state, seen) and "merge" not in state.get("batches", {}):
+        if stories.merge_due(state, seen, soon=not rebuilt) and "merge" not in state.get("batches", {}):
             merged += (stories.merge(state, seen, vectors, ask)["merged"] if rebuilt
                        else merge_later(client, state, seen, vectors, ask))
         laid += len(group)

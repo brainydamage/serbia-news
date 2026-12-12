@@ -229,6 +229,10 @@ MERGE_SCHEMA = {
 # склейка раз в 2 часа (до 14.11 — раз в час): читателей пока мало, дубль может подождать, а проход стоит денег.
 # Когда склеивать — не правило раскладки, в отпечаток не входит (stories_live.NOT_RULES)
 MERGE_EVERY = timedelta(hours=2)
+# после прохода, который что-то склеил, следующий — не через MERGE_EVERY, а уже через MERGE_AGAIN_EVERY (только в живой
+# сборке, stories_live): склейка соединяет тему лишь с одной другой за проход, и 12.12 взрыв в Бариче, разбитый на
+# 5+ тем, сходился бы цепочкой по 2 часа на звено. Пустой merge_again (проход ничего не склеил) — снова раз в 2 часа
+MERGE_AGAIN_EVERY = timedelta(minutes=20)
 MERGE_SIM = 0.865  # пары сюжетов с лучшей парой новостей не ниже — к модели (у MiniLM было 0.55)
 # одиночка (сюжет из одного издания) с видимым — с тем же порогом, что при раскладке: новость, пришедшая раньше своего
 # сюжета, проверяется так же, как пришедшая после. 12.11 ремонт JANAF (0.864) остался одиночкой рядом с сюжетом о нём
@@ -1094,9 +1098,14 @@ def unmerge(state: dict, gone: str, now: str) -> str:
     return split(state, record["parts"], now, gone if gone not in state["stories"] else None, why="unmerge")
 
 
-def merge_due(state: dict, now: str) -> bool:
+def merge_due(state: dict, now: str, soon: bool = False) -> bool:
+    """Пора склеивать: прошло MERGE_EVERY, а при soon — уже MERGE_AGAIN_EVERY, если прошлый проход что-то склеил
+    (state["merge_again"]: пары склеенных тем с соседями ещё не спрошены)."""
     last = state.get("merged_at")
-    return not last or datetime.fromisoformat(now) - datetime.fromisoformat(last) >= MERGE_EVERY
+    if not last:
+        return True
+    passed = datetime.fromisoformat(now) - datetime.fromisoformat(last)
+    return passed >= MERGE_EVERY or soon and bool(state.get("merge_again")) and passed >= MERGE_AGAIN_EVERY
 
 
 def update(state: dict, items: list[tuple[str, dict]], now: str, vectors: dict, ask, later: bool = False) -> dict:
