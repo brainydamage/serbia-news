@@ -88,6 +88,13 @@ LINKS = """- same — та же ситуация: то же событие, за
 - topic — общие только участник, ведомство, партия, компания, город или область;
 - other — не связаны."""
 KEEP_LINKS = ("same", "development", "consequence", "reaction")
+# склейка по consequence / reaction не вливает большую тему (BIG и больше) в тему втрое меньше её: так склейка
+# путала причину с отголоском. 12.12 взрыв в Бариче (1985 новостей) ушёл в маркет в Лознице (4 новости, отменён из-за
+# траура), а с ним — в избирательный съезд СНС (30, отложен), до того — в президентские выборы (митинги Саичича
+# отменены); 25.11 задержание редактора Informer (210) — в угрозы Вучичу (37). Правило в MERGE_PROMPT Haiku не удержал.
+# Верные склейки по этим связям с 25.11 — большая тема принимает малую (гололёд 778 ← закрытые школы 74) или темы
+# соизмеримы (взрыв 156 ← помощь Сербии 232)
+CAUSE_RATIO = 3
 LINK_ENUM = KEEP_LINKS + ("repeat", "topic", "other")
 
 SYSTEM_PROMPT = f"""Ты раскладываешь свежие новости о Сербии по темам. {RULES}
@@ -874,13 +881,22 @@ def merge_answer(state: dict, todo: list[tuple[str, str]], answer: dict, k: int)
     same = {}
     for p in answer["pairs"]:
         n = k * MERGE_BATCH + int(p["id"][1:]) if p["id"][1:].isdigit() else -1
-        if p["link"] not in KEEP_LINKS or not 0 <= n < len(todo):
+        if p["link"] not in KEEP_LINKS or not 0 <= n < len(todo) or _cause_into_echo(state, *todo[n], p["link"]):
             continue
         a, b = ((merge_event(state, sid) if sid in state["stories"] else "") or event.strip()
                 for sid, event in zip(todo[n], (p["event_a"], p["event_b"])))
         if a and b:
             same[n] = (a if a == b else f"{a} | {b}", p["link"])
     return same
+
+
+def _cause_into_echo(state: dict, keep: str, gone: str, link: str) -> bool:
+    """Склейка влила бы большую тему в тему втрое меньше её по consequence / reaction — причину в отголосок
+    (CAUSE_RATIO). Такую пару не склеиваем, она признаётся разной."""
+    if link not in ("consequence", "reaction") or keep not in state["stories"] or gone not in state["stories"]:
+        return False
+    k, g = len(state["stories"][keep]["urls"]), len(state["stories"][gone]["urls"])
+    return g >= BIG and g > CAUSE_RATIO * k
 
 
 def merge_apply(state: dict, now: str, todo: list[tuple[str, str]], same: dict[int, str], asked: set[int]) -> int:
