@@ -891,8 +891,9 @@ def merge_answer(state: dict, todo: list[tuple[str, str]], answer: dict, k: int)
 
 
 def _cause_into_echo(state: dict, keep: str, gone: str, link: str) -> bool:
-    """Склейка влила бы большую тему в тему втрое меньше её по consequence / reaction — причину в отголосок
-    (CAUSE_RATIO). Такую пару не склеиваем, она признаётся разной."""
+    """Пара — более старая тема keep и тема gone, большая и втрое больше её, связь consequence / reaction: большая
+    тема — причина, а старая — отдельная ситуация, где она отозвалась (CAUSE_RATIO). Такую пару не склеиваем, она
+    признаётся разной. С 14.12 склейка оставляет бо́льшую тему, но старая (маркет, съезд, выборы) влилась бы в неё."""
     if link not in ("consequence", "reaction") or keep not in state["stories"] or gone not in state["stories"]:
         return False
     k, g = len(state["stories"][keep]["urls"]), len(state["stories"][gone]["urls"])
@@ -918,7 +919,12 @@ def merge_apply(state: dict, now: str, todo: list[tuple[str, str]], same: dict[i
         if n in same and a not in used and b not in used:
             if a in shown and b in shown:
                 used.update((a, b))
-                merges.append((a, b, same[n]))
+                # остаётся бо́льшая тема (при равенстве — старшая): у неё id, адрес, название, карточка и эпизоды.
+                # До 14.12 оставалась старшая, и большая тема меняла id, уходя в маленькую: 13.12 взрыв в Бариче
+                # (больше 3000 новостей) склеили как same в тему о сдаче крови в Нише (около 15, с 11.12) — у темы
+                # пропали эпизоды (заново за $0.12 при пороге расходов $0.30 в день), а начиналась она 11.12
+                keep, gone = (b, a) if len(stories[b]["urls"]) > len(stories[a]["urls"]) else (a, b)
+                merges.append((keep, gone, same[n]))
             elif a in shown or b in shown:  # обрывок — в видимый, а не наоборот
                 gone = a if a not in shown else b
                 used.add(gone)

@@ -616,9 +616,9 @@ def place(state: dict, found: list[dict], vectors: dict, ask) -> float:
 
 def _dups(state: dict, sent: dict, answers: dict[int, dict], day: str) -> list[dict]:
     """Находки-дубли по ответу DUPS_PROMPT (он — последний запрос проверки): пары тем страницы, связанные одной
-    ситуацией (KEEP_LINKS). Остаётся старшая тема, как в склейке; тема — не больше чем в одной паре за проход; пары,
-    разделённые руками (apart), — мимо. f["sure"] — склеиваем сами, кроме пары двух больших тем: её только предлагаем,
-    и одну и ту же пару — не чаще раза в AUDIT_DAYS (state["dups_asked"])."""
+    ситуацией (KEEP_LINKS). Остаётся бо́льшая тема (при равенстве — старшая), как в склейке; тема — не больше чем
+    в одной паре за проход; пары, разделённые руками (apart), — мимо. f["sure"] — склеиваем сами, кроме пары двух
+    больших тем: её только предлагаем, и одну и ту же пару — не чаще раза в AUDIT_DAYS (state["dups_asked"])."""
     page = sent.get("page", [])
     answer = answers.get(len(sent["chunks"]) + len(sent.get("big", []))) if page else None
     if not answer:
@@ -641,7 +641,8 @@ def _dups(state: dict, sent: dict, answers: dict[int, dict], day: str) -> list[d
             continue
         used |= {a, b}
         asked[f"{a}|{b}"] = day
-        out.append({"story": a, "kind": "dup", "gone": b, "news": [], "into": _name(state, a), "old": _name(state, b),
+        keep, gone = (b, a) if len(state["stories"][b]["urls"]) > len(state["stories"][a]["urls"]) else (a, b)
+        out.append({"story": keep, "kind": "dup", "gone": gone, "news": [], "into": _name(state, keep), "old": _name(state, gone),
                     "event": f"{p['event_a'].strip()} | {p['event_b'].strip()}", "link": p["link"],
                     "why": p["why"].strip(), "sure": sure})
     return out
