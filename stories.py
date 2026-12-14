@@ -56,6 +56,12 @@ CANDIDATE_SIM = 0.855  # ниже — даже не спрашиваем мод�
 # разные выступления Вучича доходят до 0.969
 COPY_SIM = 0.98
 STORY_ITEMS = 30  # с каким числом последних новостей сюжета сравниваем
+# у быстрой темы 30 последних — минуты: 14.12 во взрыв в Бариче (4300 новостей) приходило около 30 новостей за четверть
+# часа, интервью директора «Прва искра» не нашло её среди кандидатов (alone), открыло тему s24766, и склейка эту пару
+# не спросила — её новость о предупреждениях директора уже ушла из окна. Раскладка и склейка сравнивают ещё со всеми
+# новостями темы за STORY_HOURS, но не больше STORY_ITEMS_MAX
+STORY_HOURS = timedelta(hours=6)
+STORY_ITEMS_MAX = 300
 SHOWN_ITEMS = 3  # сколько новостей сюжета видит модель: первая и последние
 BATCH = 25
 SKIP_SECTIONS = {"reddit", "trends"}
@@ -429,12 +435,18 @@ def _add(state: dict, sid: str, url: str, item: dict, verdict: str, now: str, pa
 
 
 def _live(state: dict, now: str) -> tuple[list[str], list[str]]:
-    """Живые сюжеты: (адреса их последних новостей, id сюжета для каждого адреса)."""
+    """Живые сюжеты: (адреса их последних новостей, id сюжета для каждого адреса): STORY_ITEMS последних и все за
+    STORY_HOURS, но не больше STORY_ITEMS_MAX."""
     cutoff = (datetime.fromisoformat(now) - LIVE).isoformat()
+    recent = (datetime.fromisoformat(now) - STORY_HOURS).isoformat()
     urls, owners = [], []
     for sid, story in state["stories"].items():
         if story["updated"] >= cutoff:
-            for url in story["urls"][-STORY_ITEMS:]:
+            take = min(len(story["urls"]), STORY_ITEMS)
+            while (take < min(len(story["urls"]), STORY_ITEMS_MAX)
+                   and state["items"][story["urls"][-take - 1]]["seen"] >= recent):
+                take += 1
+            for url in story["urls"][-take:]:
                 urls.append(url)
                 owners.append(sid)
     return urls, owners
