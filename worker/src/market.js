@@ -31,7 +31,6 @@ const EVENT_ID = "655483";
 const EVENT_URL = "https://polymarket.com/event/next-prime-minister-of-serbia-20260629223938642";
 const GAMMA_API = "https://gamma-api.polymarket.com";
 const DATA_API = "https://data-api.polymarket.com/v2";
-const CLOB_API = "https://clob.polymarket.com";
 
 // ник → кошелёк. Почему они — справа (результат на сербских политических рынках на 03.12.2026)
 export const WATCH = {
@@ -186,10 +185,14 @@ export async function candidates() {
   return out;
 }
 
-// цена «Да» сейчас, час назад, мин и макс за час, мин и макс за 10 минут (для уровня) и span секунд назад (для сводки)
+// цена «Да» сейчас, час назад, мин и макс за час, мин и макс за 10 минут (для уровня) и span секунд назад (для сводки).
+// История — из data-api v2: clob /prices-history Polymarket закрыл (410 «retired»; замечено 16.12, когда рост Шошкича
+// 36→47¢ прошёл без ⭐ и 🚀). Точки идут по возрастанию времени, последняя — текущая цена
 async function hour(token, now, span = 3600) {
-  const step = span > 4 * 3600 ? 5 : 1; // история с шагом в минуту, за долгую ночь — в пять
-  const { history = [] } = await api(`${CLOB_API}/prices-history?market=${token}&startTs=${now - span - 300}&fidelity=${step}`);
+  const step = span > 4 * 3600 ? 300 : 60; // история с шагом в минуту, за долгую ночь — в пять
+  const { data = [] } = await api(`${DATA_API}/prices-history?tokenId=${token}&start=${now - span - 300}&end=${now}` +
+    `&bucketSeconds=${step}`);
+  const history = data.map(h => ({ t: h.timestamp, p: h.price }));
   if (!history.length) return null;
   const at = s => (history.find(h => h.t >= now - s) || history[0]).p;
   const within = s => { const ps = history.filter(h => h.t >= now - s).map(h => h.p); return ps.length ? ps : [history.at(-1).p]; };
