@@ -24,6 +24,10 @@
 //   подождать» (live:ok:id, live:no:id); ответ на пост или на «почему?» одной фразой — причина. POST /live {rejected, day} —
 //   раз в день список тем, которые модель сочла несрочными, с кнопкой «надо было» (live:miss:id) у каждой.
 //   GET /live — для сборки: отмеченные решения с причинами, прецеденты для модели. Всё — в одном ключе KV "live".
+//   POST /live {refute: {id, fact, level, claim, by, edit, notice}} — сборка нашла опровержение поста: алерт в чат жалоб
+//   с готовой правкой и кнопками «Исправить пост» (live:fix:id — editMessageText поста в канале: неверное зачёркнуто,
+//   ниже уточнение), «Исправить + поправка» (live:fixpost:id — ещё и notice ответом на пост, его увидят все) и
+//   «Не опровержение» (live:nofix:id). Исправленный пост — прецедент «ложная молния» для модели.
 // POST /telegram — webhook бота: строки «Air Serbia = Air Serbia» или «удалить Air Serbia» из нашего чата
 //   worker коммитит в glossary.json на GitHub (секрет GITHUB_TOKEN), а коммит запускает сборку.
 //   Команды сюжетам (теневой режим, vestomat.rs/plot/) — «/move 1234 s471», «/split s191», «/unmerge s102», «/merge s1 s2» —
@@ -99,6 +103,7 @@ const COMMANDS_KEEP = 200;  // последних команд в файле: с
 const WEBHOOK_VERSION = "2";  // 2 — и нажатия кнопок (callback_query)
 const LIVE_KEPT = 120;  // записей в ключе "live": постов и несрочных тем, отмеченных и нет
 const LIVE_VERDICTS = { ok: "✓ отмечено: срочно", no: "✗ отмечено: могло подождать", miss: "отмечено: надо было" };
+const LIVE_FIXED = { fix: "✓ пост исправлен", fixpost: "✓ пост исправлен, поправка отправлена", nofix: "отмечено: не опровержение" };
 const GLOSSARY_HELP = [
   "Чтобы добавить название в глоссарий, напиши строку «как в оригинале = как по-русски», можно несколько строк:",
   "Air Serbia = Air Serbia", "Republika Srpska = Республика Сербская", "",
@@ -164,7 +169,7 @@ export default {
     if (pathname === "/daily" && request.method === "POST") return daily(request, env);
     if (pathname === "/live" && request.method === "GET") {
       const live = (await env.REPORTS.get("live", "json")) || { items: [] };
-      return json({ feedback: live.items.filter(i => i.verdict) });
+      return json({ feedback: live.items.filter(i => i.verdict || i.refuted) });
     }
     if (pathname === "/live" && request.method === "POST") return livePost(request, env);
     if (pathname === "/market" && request.method === "POST") {
@@ -559,6 +564,7 @@ async function livePost(request, env) {
     live.items = live.items.slice(-LIVE_KEPT);
     return env.REPORTS.put("live", JSON.stringify(live));
   };
+  if (body.refute) return liveRefute(env, live, body.refute, save);
   if (Array.isArray(body.rejected)) {
     const rows = body.rejected.filter(r => r?.id && r?.name).slice(0, 15);
     if (!rows.length) return json({ ok: true, to: "draft" });
@@ -578,16 +584,79 @@ async function livePost(request, env) {
   const channel = env.LIVE_CHAT_ID || "";
   const buttons = { inline_keyboard: [[{ text: "✓ срочно", callback_data: `live:ok:${id}` }, { text: "✗ могло подождать", callback_data: `live:no:${id}` }]] };
   const base = { parse_mode: "HTML", link_preview_options: { is_disabled: true } };
+  let posted = null;
   if (channel) {
-    const posted = await telegram(env, "sendMessage", { chat_id: channel, text, ...base });
+    posted = await telegram(env, "sendMessage", { chat_id: channel, text, ...base });
     if (!posted) return json({ error: "telegram channel" }, 502);
   }
   const head = channel ? `Отправлено в ${channel}` : "Черновик Vestomat Live";
   const copy = await telegram(env, "sendMessage", { text: `<i>${head}</i>\n\n${text}`, reply_markup: buttons, ...base });
   if (!copy && !channel) return json({ error: "telegram" }, 502);
-  live.items.push({ id, kind: "post", msg: copy?.message_id, text: String(fact || ""), theme: String(theme || ""), t: belgrade(Date.now()) });
+  // chan — номер поста в канале: по нему правим пост и отвечаем поправкой; html — его текст, если правки не будет
+  live.items.push({ id, kind: "post", msg: copy?.message_id, chan: posted?.message_id, html: text, text: String(fact || ""), theme: String(theme || ""), t: belgrade(Date.now()) });
   await save();
   return json({ ok: true, to: channel || "draft" });
+}
+
+// сборка нашла опровержение поста: алерт с готовой правкой, решает редактор. Один алерт на пост
+async function liveRefute(env, live, r, save) {
+  if (!r?.id || typeof r.edit !== "string" || !r.edit) return json({ error: "bad request" }, 400);
+  const item = live.items.findLast(i => i.id === r.id && i.kind === "post");
+  if (item?.refute?.alerted) return json({ ok: true, already: true });
+  const event = r.level === "event" && r.notice;
+  const text = [
+    `⚠️ <b>Live: похоже на опровержение</b>${event ? " — самого события" : " — подробности"}`, "",
+    `Пост: «${htmlEsc(String(r.fact || item?.text || ""))}»`,
+    `Неверно: ${htmlEsc(String(r.claim || ""))}`,
+    r.by ? `Кто: ${htmlEsc(String(r.by))}` : "", "",
+    "<i>Пост станет таким:</i>", "", r.edit,
+    event ? `\n<i>И ответом на пост в канале:</i>\n\n${r.notice}` : "",
+    item?.chan ? "" : "\n<i>Номер поста в канале неизвестен (пост до 17.12 или черновик) — кнопки не исправят его, только отметят.</i>",
+  ].filter((x, k, a) => x !== "" || a[k - 1] !== "").join("\n");
+  const fix = { text: "Исправить пост", callback_data: `live:fix:${r.id}`.slice(0, 64) };
+  const fixpost = { text: "Исправить + поправка", callback_data: `live:fixpost:${r.id}`.slice(0, 64) };
+  const keyboard = [event ? [fixpost, fix] : [fix, fixpost], [{ text: "Не опровержение", callback_data: `live:nofix:${r.id}`.slice(0, 64) }]];
+  const sent = await telegram(env, "sendMessage", {
+    text: text.slice(0, 4000), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: keyboard },
+    ...(item?.msg ? { reply_parameters: { message_id: item.msg, allow_sending_without_reply: true } } : {}),
+  });
+  if (!sent) return json({ error: "telegram" }, 502);
+  if (item) {
+    item.refute = { level: r.level === "event" ? "event" : "detail", claim: String(r.claim || ""), by: String(r.by || ""),
+      edit: r.edit, notice: String(r.notice || ""), alerted: sent.message_id };
+    await save();
+  }
+  return json({ ok: true });
+}
+
+// кнопка под алертом об опровержении: правим пост в канале (и отвечаем поправкой) или отмечаем «не опровержение»
+async function liveFix(env, query, m, answer) {
+  const live = (await env.REPORTS.get("live", "json")) || { items: [] };
+  const item = live.items.findLast(i => i.id === m[2] && i.kind === "post");
+  if (!item?.refute) return answer("Не нашла этот пост — он старше недели?");
+  const channel = env.LIVE_CHAT_ID || "";
+  if (m[1] !== "nofix") {
+    if (!channel || !item.chan) return answer("Номер поста в канале неизвестен — исправь вручную");
+    const base = { chat_id: channel, parse_mode: "HTML", link_preview_options: { is_disabled: true } };
+    const edited = await telegram(env, "editMessageText", { ...base, message_id: item.chan, text: item.refute.edit });
+    if (!edited) return answer("Telegram не дал исправить пост");
+    item.html = item.refute.edit;
+    if (m[1] === "fixpost") {
+      const notice = item.refute.notice || `⚠️ <b>Поправка: ${htmlEsc(item.refute.claim)}</b>`;
+      const sent = await telegram(env, "sendMessage", { ...base, text: notice, reply_parameters: { message_id: item.chan } });
+      if (!sent) return answer("Пост исправлен, а поправку Telegram не принял");
+    }
+    item.refuted = item.refute.level;
+    item.claim = item.refute.claim;
+  }
+  item.refute.done = m[1];
+  await telegram(env, "editMessageReplyMarkup", { message_id: query.message.message_id, reply_markup: { inline_keyboard: [[{ text: LIVE_FIXED[m[1]], callback_data: "live:done" }]] } });
+  await env.REPORTS.put("live", JSON.stringify(live));
+  await answer(LIVE_FIXED[m[1]]);
+}
+
+function htmlEsc(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 // кнопка под постом Live или под списком несрочного: отметка — прецедент для модели. Нажатую кнопку меняем на «отмечено»
@@ -596,6 +665,8 @@ async function liveButton(env, query) {
   const answer = text => telegram(env, "answerCallbackQuery", { callback_query_id: query.id, text });
   const message = query.message;
   if (!message || String(message.chat?.id) !== String(env.TELEGRAM_CHAT_ID)) return answer("Эта кнопка не отсюда");
+  const f = String(query.data).match(/^live:(fix|fixpost|nofix):(.+)$/);
+  if (f) return liveFix(env, query, f, answer);
   const m = String(query.data).match(/^live:(ok|no|miss):(.+)$/);
   if (!m) return answer("Уже отмечено");
   const live = (await env.REPORTS.get("live", "json")) || { items: [] };
