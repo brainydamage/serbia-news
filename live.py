@@ -11,7 +11,8 @@
    узнать об этом сейчас, а не вечером из Daily. Канал на русском — всё про русских и россиян в Сербии важнее. Мировая
    политика — нет. Ночью (NIGHT) — только исключительное. Не больше PER_DAY срочных постов за день по Белграду;
    исключительное — сверх предела (12.12 три молнии о взрывах в Бариче к 9 утра закрыли бы канал до полуночи, что бы
-   ни случилось). Ничего не случилось — молчим: нормы нет.
+   ни случилось). Ничего не случилось — молчим: нормы нет. О теме, где решали недавно (вопрос за AGAIN, пост за
+   SAME_THEME), Opus спрашиваем, только если Haiku нашёл в новых новостях новое событие (NEW_PROMPT, с 18.12).
 
 Пост — молния: факт одной-двумя фразами и ссылки на 2–3 издания разных сторон.
 
@@ -89,6 +90,39 @@ DENIAL = re.compile(r"demant|демант|netačn|нетачн|nije tačn|ниј
                     r"nije bilo|није било|ne stoji|не стоји|nije potvrđ|није потврђ|опроверг|ложн|фейк|не подтверд|"
                     r"не соответству", re.I)
 SIDES = ["independent", "mainstream", "state", "progov"]
+# 12–17.12 тема взрыва в Бариче (3000+ новостей) давала вспышку каждую сборку: у горячей темы за час всегда набирается
+# 8+ изданий с новостями после прошлого вопроса, и Opus спрашивали о ней каждые 15 минут — 50–66 раз в день, каждый раз
+# «no, развитие старой ситуации». Срочное стоило $1.2–1.75 в день вместо $0.5–0.8. Поэтому повторный вопрос о теме —
+# её спрашивали за AGAIN или о ней был пост за SAME_THEME — сначала задаём Haiku (NEW_PROMPT): есть ли в новых новостях
+# новое событие по сравнению с тем, что уже знали. Нет — Opus не спрашиваем и отметку asked не двигаем: через AGAIN
+# после прошлого вопроса тема идёт к Opus как обычно. Сомневается — к Opus. Ошибка Haiku — тоже к Opus
+NEW_MODEL = "claude-haiku-5-5"
+KNOWN = 10  # сколько новостей темы до прошлого вопроса видит Haiku — то, что Opus уже видел
+NEW_PROMPT = """Ты помощник дежурного редактора Telegram-канала срочных новостей Сербии. О каждой теме ниже редактор уже решал недавно, а сербские издания продолжают о ней писать. Твоя задача — не решать, срочно ли это, а только отсеять повторы: есть ли в новых новостях новое событие, которого не было в том, что редактор уже видел.
+
+Вход — JSON: themes — темы, у каждой id (вида T…), name — название; known — новости темы, которые редактор видел, когда решал; verdict — что он решил и почему; posted — что канал уже отправлял об этой теме; new — новости после его решения.
+
+Новое событие (new: true) — в new случилось то, чего нет в known, verdict и posted: новый взрыв, пожар, жертвы, задержание, отставка, решение власти, которое вступает в силу, официальное усиление угрозы (чрезвычайная ситуация, эвакуация, закрыли школы, дороги, границы), отмена или перенос, итоги, новое место или новые пострадавшие — всё, что меняет ситуацию, а не описывает её.
+Не новое (new: false) — то же самое другими словами: пересказы, подробности, реакции и заявления политиков, объяснения, отчёты, счёт последствий, анализ, фото и видео, «что известно», интервью, рекомендации, которые уже звучали.
+Если сомневаешься — new: true: редактор посмотрит сам, а пропуск срочного хуже лишнего вопроса.
+
+Для каждой темы верни: id; new; reason — одной короткой фразой: что нового (или почему ничего)."""
+NEW_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "themes": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "new": {"type": "boolean"}, "reason": {"type": "string"}},
+                "required": ["id", "new", "reason"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["themes"],
+    "additionalProperties": False,
+}
 # под каждой молнией — отсылка к вечерней сводке: канал срочного приводит читателей в Daily
 FOOTER = '<i>Итоги дня в 20:00 — <a href="https://t.me/vestomat_daily">@vestomat_daily</a></i>'
 MODEL = "claude-opus-5-5"
@@ -337,6 +371,58 @@ def request_of(state: dict, vectors: dict, found: list[tuple[str, list[str]]], l
                        "editor": editor, "candidates": out}, ensure_ascii=False)
 
 
+def decided(live: dict, sid: str, now: str) -> str:
+    """Когда о теме решали недавно: вопрос за AGAIN или пост за SAME_THEME — позднее из двух; не решали — пусто."""
+    t = datetime.fromisoformat(now)
+    asked = live["asked"].get(sid, "")
+    posts = [p["t"] for p in live["posts"] if p["sid"] == sid and p["t"] > (t - SAME_THEME).isoformat()]
+    return max(([asked] if asked > (t - AGAIN).isoformat() else []) + posts, default="")
+
+
+def new_request(state: dict, vectors: dict, again: list[tuple[str, list[str], str]], live: dict) -> str:
+    themes = []
+    for k, (sid, urls, last) in enumerate(again):
+        known = [u for u in state["stories"][sid]["urls"] if state["items"][u]["seen"] <= last]
+        verdict = [f'{r.get("level", "no")}: {r.get("reason", "")}' for r in live["rejected"] + live["posts"]
+                   if r["sid"] == sid and r["t"] <= last]
+        themes.append({"id": f"T{k}", "name": name_of(state, sid, urls),
+                       "known": [line(state, u) for u in typical(vectors, known[-60:])[:KNOWN]],
+                       "verdict": verdict[-1] if verdict else "",
+                       "posted": [p["text"] for p in live["posts"] if p["sid"] == sid and p.get("sent")],
+                       "new": [line(state, u) for news in by_side(state, vectors, urls).values() for u in news]})
+    return json.dumps({"themes": themes}, ensure_ascii=False)
+
+
+def only_new(state: dict, vectors: dict, found: list[tuple[str, list[str]]], live: dict, now: str, client, spend
+             ) -> list[tuple[str, list[str]]]:
+    """Вспышки для Opus: темы, о которых недавно не решали, — все; о которых решали (decided) — только если Haiku
+    нашёл в новых новостях новое событие (NEW_PROMPT). Отсеянные — в rejected с причиной Haiku: их видно в списке
+    несрочного за день."""
+    again = [(sid, urls, last) for sid, urls in found if (last := decided(live, sid, now))]
+    if not again:
+        return found
+    try:
+        answer, usage = stories.ask_model(client, NEW_PROMPT, new_request(state, vectors, again, live), NEW_SCHEMA,
+                                          "medium", NEW_MODEL)
+    except Exception as exc:  # noqa: BLE001 — без фильтра решает Opus, как раньше
+        print(f"Live: фильтр повторов не ответил — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
+        return found
+    spend("срочное фильтр", usage)
+    old, notes = set(), []
+    for a in answer.get("themes", []):
+        n = a.get("id", "")[1:]
+        if n.isdigit() and int(n) < len(again) and a.get("new") is False:
+            sid, urls, _ = again[int(n)]
+            old.add(sid)
+            name = name_of(state, sid, urls)
+            live["rejected"].append({"t": now, "sid": sid, "name": name, "level": "no",
+                                     "reason": f'повтор (Haiku): {a.get("reason", "")}'})
+            notes.append(f"{name[:50]} — повтор")
+    print((f"Live: фильтр повторов — тем {len(again)}, к Opus {len(again) - len(old)}"
+           + (f" ({'; '.join(notes)})" if notes else "") + f", ≈ ${usage['usd']:.4f}")[:500], file=sys.stderr)
+    return [(sid, urls) for sid, urls in found if sid not in old]
+
+
 def esc(text: str) -> str:
     return html.escape(text, quote=False)
 
@@ -415,8 +501,11 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
         return
     import anthropic
 
-    feedback = (translate.reports_api(None, "live") or {}).get("feedback", [])
     client = anthropic.Anthropic(max_retries=translate.API_RETRIES)
+    found = only_new(state, vectors, found, live, now, client, spend)
+    if not found:
+        return
+    feedback = (translate.reports_api(None, "live") or {}).get("feedback", [])
     rel = related(state, vectors, found, now)
     answer, usage = stories.ask_model(client, PROMPT, request_of(state, vectors, found, live, now, tz, feedback, rel),
                                       SCHEMA, EFFORT, MODEL, PRICE)
