@@ -98,15 +98,20 @@ SIDES = ["independent", "mainstream", "state", "progov"]
 # после прошлого вопроса тема идёт к Opus как обычно. Сомневается — к Opus. Ошибка Haiku — тоже к Opus
 NEW_MODEL = "claude-haiku-5-5"
 KNOWN = 10  # сколько новостей темы до прошлого вопроса видит Haiku — то, что Opus уже видел
-NEW_PROMPT = """Ты помощник дежурного редактора Telegram-канала срочных новостей Сербии. О каждой теме ниже редактор уже решал недавно, а сербские издания продолжают о ней писать. Твоя задача — не решать, срочно ли это, а только отсеять повторы: есть ли в новых новостях новое событие, которого не было в том, что редактор уже видел.
+# и столько последних решений Opus о теме: 18.12 Haiku видел одно решение, и не то — давний пост о Бариче («urgent:
+# жителям разрешили вернуться») вместо свежего «no, развитие», и все 15 раз пропустил тему к Opus: смерть ещё одной
+# пострадавшей и заседание правительства по прежнему промпту были «новыми жертвами» и «решением власти»
+DECISIONS = 3
+REPEAT = "повтор (Haiku): "  # причина отсева фильтром — в rejected
+NEW_PROMPT = """Ты помощник дежурного редактора Telegram-канала срочных новостей Сербии. О каждой теме ниже редактор уже решал недавно, а сербские издания продолжают о ней писать. Твоя задача — не решать, срочно ли это, а только отсеять повторы: может ли что-то из новых новостей изменить его решение.
 
-Вход — JSON: themes — темы, у каждой id (вида T…), name — название; known — новости темы, которые редактор видел, когда решал; verdict — что он решил и почему; posted — что канал уже отправлял об этой теме; new — новости после его решения.
+Вход — JSON: themes — темы, у каждой id (вида T…), name — название; decisions — последние решения редактора об этой теме, от старого к новому, со временем: no — счёл несрочным, urgent или exceptional — отправил пост, и почему; posted — что канал уже отправлял об этой теме; known — новости темы, которые редактор видел, когда решал; new — новости после его последнего решения.
 
-Новое событие (new: true) — в new случилось то, чего нет в known, verdict и posted: новый взрыв, пожар, жертвы, задержание, отставка, решение власти, которое вступает в силу, официальное усиление угрозы (чрезвычайная ситуация, эвакуация, закрыли школы, дороги, границы), отмена или перенос, итоги, новое место или новые пострадавшие — всё, что меняет ситуацию, а не описывает её.
-Не новое (new: false) — то же самое другими словами: пересказы, подробности, реакции и заявления политиков, объяснения, отчёты, счёт последствий, анализ, фото и видео, «что известно», интервью, рекомендации, которые уже звучали.
-Если сомневаешься — new: true: редактор посмотрит сам, а пропуск срочного хуже лишнего вопроса.
+Повтор (new: false) — в new то же, что редактор уже видел, или событие того же рода, что он уже счёл несрочным: подробности, пересказы, реакции и заявления, заседания, совещания, создание групп и штабов, помощь, сборы и пожертвования, оценки ущерба, счёт пострадавших и умерших, расследование, похороны, репортажи, личные истории, рекомендации. Это повтор, даже если именно этого факта в known нет: важно, что редактор уже отклонял новости такого рода в этой теме.
+Новое (new: true) — в new событие другого рода или масштаба, которого редактор ещё не оценивал: новое ЧП (ещё один взрыв, пожар, обрушение, жертвы в другом месте), официальное усиление угрозы (чрезвычайная ситуация, эвакуация, закрыли школы, дороги, границы), задержание или отставка ответственных на высоком уровне, решение власти, которое прямо меняет жизнь людей (вступает в силу, отменено, перенесено).
+Если хоть одна новость в new может быть таким новым событием — new: true: пропуск срочного хуже лишнего вопроса.
 
-Для каждой темы верни: id; new; reason — одной короткой фразой: что нового (или почему ничего)."""
+Для каждой темы верни: id; new; reason — одной короткой фразой: что нового (или почему повтор)."""
 NEW_SCHEMA = {
     "type": "object",
     "properties": {
@@ -379,22 +384,24 @@ def decided(live: dict, sid: str, now: str) -> str:
     return max(([asked] if asked > (t - AGAIN).isoformat() else []) + posts, default="")
 
 
-def new_request(state: dict, vectors: dict, again: list[tuple[str, list[str], str]], live: dict) -> str:
+def new_request(state: dict, vectors: dict, again: list[tuple[str, list[str], str]], live: dict, tz) -> str:
+    hhmm = lambda iso: datetime.fromisoformat(iso).astimezone(tz).strftime("%d.%m %H:%M")
     themes = []
     for k, (sid, urls, last) in enumerate(again):
         known = [u for u in state["stories"][sid]["urls"] if state["items"][u]["seen"] <= last]
-        verdict = [f'{r.get("level", "no")}: {r.get("reason", "")}' for r in live["rejected"] + live["posts"]
-                   if r["sid"] == sid and r["t"] <= last]
+        # решения Opus по времени; отсев самого фильтра — не решение редактора
+        decisions = sorted((r for r in live["rejected"] + live["posts"] if r["sid"] == sid and r["t"] <= last
+                            and not r.get("reason", "").startswith(REPEAT)), key=lambda r: r["t"])[-DECISIONS:]
         themes.append({"id": f"T{k}", "name": name_of(state, sid, urls),
                        "known": [line(state, u) for u in typical(vectors, known[-60:])[:KNOWN]],
-                       "verdict": verdict[-1] if verdict else "",
+                       "decisions": [f'{hhmm(r["t"])} {r.get("level", "no")}: {r.get("reason", "")}' for r in decisions],
                        "posted": [p["text"] for p in live["posts"] if p["sid"] == sid and p.get("sent")],
                        "new": [line(state, u) for news in by_side(state, vectors, urls).values() for u in news]})
     return json.dumps({"themes": themes}, ensure_ascii=False)
 
 
-def only_new(state: dict, vectors: dict, found: list[tuple[str, list[str]]], live: dict, now: str, client, spend
-             ) -> list[tuple[str, list[str]]]:
+def only_new(state: dict, vectors: dict, found: list[tuple[str, list[str]]], live: dict, now: str, tz, client,
+             spend) -> list[tuple[str, list[str]]]:
     """Вспышки для Opus: темы, о которых недавно не решали, — все; о которых решали (decided) — только если Haiku
     нашёл в новых новостях новое событие (NEW_PROMPT). Отсеянные — в rejected с причиной Haiku: их видно в списке
     несрочного за день."""
@@ -402,7 +409,7 @@ def only_new(state: dict, vectors: dict, found: list[tuple[str, list[str]]], liv
     if not again:
         return found
     try:
-        answer, usage = stories.ask_model(client, NEW_PROMPT, new_request(state, vectors, again, live), NEW_SCHEMA,
+        answer, usage = stories.ask_model(client, NEW_PROMPT, new_request(state, vectors, again, live, tz), NEW_SCHEMA,
                                           "medium", NEW_MODEL)
     except Exception as exc:  # noqa: BLE001 — без фильтра решает Opus, как раньше
         print(f"Live: фильтр повторов не ответил — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
@@ -416,7 +423,7 @@ def only_new(state: dict, vectors: dict, found: list[tuple[str, list[str]]], liv
             old.add(sid)
             name = name_of(state, sid, urls)
             live["rejected"].append({"t": now, "sid": sid, "name": name, "level": "no",
-                                     "reason": f'повтор (Haiku): {a.get("reason", "")}'})
+                                     "reason": f'{REPEAT}{a.get("reason", "")}'})
             notes.append(f"{name[:50]} — повтор")
     print((f"Live: фильтр повторов — тем {len(again)}, к Opus {len(again) - len(old)}"
            + (f" ({'; '.join(notes)})" if notes else "") + f", ≈ ${usage['usd']:.4f}")[:500], file=sys.stderr)
@@ -502,7 +509,7 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
     import anthropic
 
     client = anthropic.Anthropic(max_retries=translate.API_RETRIES)
-    found = only_new(state, vectors, found, live, now, client, spend)
+    found = only_new(state, vectors, found, live, now, tz, client, spend)
     if not found:
         return
     feedback = (translate.reports_api(None, "live") or {}).get("feedback", [])
