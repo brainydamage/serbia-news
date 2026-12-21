@@ -434,6 +434,10 @@ def step_of(system: str) -> str:
 # и то, что она спрашивает сразу, идут дальше. О каждом пороге — одно сообщение в чат бота за день
 SPEND_SMALL = {"эпизоды", "итоги", "заголовки sr", "адреса", "имена"}
 SPEND_TIMES, SPEND_FLOOR, SPEND_WEEK = 3, 0.30, 7
+# свой нижний порог: эпизоды большой темы заново — разовый расход на весь её размер (21.12 тема Барича, 9,8 тыс. новостей:
+# 66 запросов, ≈$0.30 — ровно общий порог). Предохранитель обрывал пересборку у самого конца, её итог пропадал, а наутро
+# тема снова просилась заново. $0.70 — обычные $0.06–0.08 в день плюс одна такая пересборка с запасом
+SPEND_FLOOR_STEP = {"эпизоды": 0.70}
 SPEND_DAY = 4.0  # обычный день — $1.1–1.7
 SPEND_ALERTS: list[str] = []  # сообщения этой сборки — уходят в чат после сохранения состояния (run)
 
@@ -447,7 +451,7 @@ def spend_limit(state: dict, day: str, step: str) -> tuple[float, float]:
     past = [v.get("steps", {}).get(step, {}).get("usd", 0.0) for d, v in sorted(state.get("spent", {}).items()) if d < day]
     past = sorted(past[-SPEND_WEEK:])
     median = past[len(past) // 2] if past else 0.0
-    return max(SPEND_TIMES * median, SPEND_FLOOR), median
+    return max(SPEND_TIMES * median, SPEND_FLOOR_STEP.get(step, SPEND_FLOOR)), median
 
 
 def spender(state: dict, day: str):
