@@ -15,13 +15,18 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import budget
+
 MODEL = "claude-haiku-5-5"
 # "medium" на замере 03.11.2026 оказался не лучше "low" и чуть дороже; Sonnet заметно лучше, но ~в 10 раз дороже
 EFFORT = "low"
+# 21.12: на новость — 650 токенов ответа при ≈400 знаках самого перевода, остальное модель думала; ответ — 95% цены перевода.
+# Новые новости переводим без размышлений; то, что не прошло проверку (rejection), повтор переводит с ними
+THINKING = {"type": "disabled"}
 PRICE_PER_MTOK = (0.10, 0.50)  # вход / выход, $ — для оценки в логе и в статистике расходов
 BATCH_SIZE = 25
-# повтор для того, что не перевелось с первого раза: пачки меньше, модель думает дольше
-RETRY_EFFORT = "medium"
+# повтор для того, что не перевелось с первого раза: пачки меньше, модель думает (до 22.12 — на "medium")
+RETRY_EFFORT = "low"
 RETRY_BATCH = 10
 RETRIES = 2
 WORKERS = 4
@@ -518,6 +523,7 @@ def translate_batch(client, batch: list[tuple[str, dict]], kind: str = "new", st
         max_tokens=16000,
         system=cached(SYSTEM_PROMPT),
         output_config={"effort": effort, "format": {"type": "json_schema", "schema": SCHEMA}},
+        **({"thinking": THINKING} if kind == "new" else {}),
         messages=[{"role": "user", "content": content}],
     )
     # считаем до проверок: за оборванный или негодный ответ тоже платим
@@ -560,6 +566,7 @@ def markup_batch(client, batch: list[tuple[str, dict]]) -> dict:
         max_tokens=16000,
         system=cached(MARKUP_PROMPT),
         output_config={"effort": EFFORT, "format": {"type": "json_schema", "schema": MARKUP_SCHEMA}},
+        thinking=THINKING,
         messages=[{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
     )
     spend("new", len(batch), response.usage)  # в статистике расходов — вместе с новыми переводами: та же модель
@@ -600,6 +607,7 @@ def spend(kind: str, items: int, usage) -> None:
         total["items"] += items
         for k, n in tokens(usage).items():
             total[k] += n
+    budget.add("жалобы" if kind == "review" else "перевод", usd(tokens(usage), PRICES[KINDS[kind][0]]))
 
 
 def cost(*kinds: str) -> tuple[int, int, float, int]:
@@ -711,8 +719,12 @@ def attach_translations(sources: list[dict]) -> None:
         failed = 0
         rejected = {}  # что отбраковала проверка: причина пойдёт подсказкой в повтор, а если не поможет — в Telegram
         print(f"\nПеревожу {len(missing)} новостей ({len(batches)} пачек)…", file=sys.stderr)
+        if not budget.allowed("перевод"):
+            print(f"Перевод остановлен до полуночи по UTC: бюджет дня ${budget.HARD:.2f} израсходован", file=sys.stderr)
 
         def run(batch, kind="new", strict=True):
+            if not budget.allowed("перевод"):  # бюджет дня кончился: новости подождут перевода до полуночи по UTC
+                return None
             try:
                 return translate_batch(client, batch, kind, strict, rejected)
             except anthropic.AuthenticationError:
@@ -764,6 +776,8 @@ def attach_translations(sources: list[dict]) -> None:
     if unmarked and client:
         marked = 0
         for batch in (unmarked[i:i + BATCH_SIZE] for i in range(0, len(unmarked), BATCH_SIZE)):
+            if not budget.allowed("перевод"):
+                break
             try:
                 done = markup_batch(client, batch)
             except Exception as exc:  # noqa: BLE001 — разметим в следующую сборку
@@ -778,6 +792,8 @@ def attach_translations(sources: list[dict]) -> None:
         before = {key: cache[key] for key, _ in review}
         print(f"\nПо жалобам читателей перевожу заново {len(review)} новостей ({REVIEW_MODEL})…", file=sys.stderr)
         for batch in (review[i:i + RETRY_BATCH] for i in range(0, len(review), RETRY_BATCH)):
+            if not budget.allowed("жалобы"):
+                break
             try:
                 done = translate_batch(client, batch, "review")
             except Exception as exc:  # noqa: BLE001 — попробуем в следующую сборку

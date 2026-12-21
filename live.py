@@ -102,6 +102,7 @@ KNOWN = 10  # сколько новостей темы до прошлого в�
 # жителям разрешили вернуться») вместо свежего «no, развитие», и все 15 раз пропустил тему к Opus: смерть ещё одной
 # пострадавшей и заседание правительства по прежнему промпту были «новыми жертвами» и «решением власти»
 DECISIONS = 3
+VOTES = 2  # сколько раз подряд Haiku должен счесть новость новой, чтобы тема пошла к Opus
 REPEAT = "повтор (Haiku): "  # причина отсева фильтром — в rejected
 NEW_PROMPT = """Ты помощник дежурного редактора Telegram-канала срочных новостей Сербии. О каждой теме ниже редактор уже решал недавно, а сербские издания продолжают о ней писать. Твоя задача — не решать, срочно ли это, а только отсеять повторы: может ли что-то из новых новостей изменить его решение.
 
@@ -138,7 +139,7 @@ PROMPT = """Ты дежурный редактор Telegram-канала сро�
 
 Главное — событие должно случиться сейчас, в последние часы. Прежде чем решать, найди, когда случилось главное, о чём пишут в hour: сверь с before, related и их since. Заголовки часто пересказывают прошлое как новое («Минздрав рассказал, когда узнал о трещинах: вот почему роженицы были вынуждены переехать», «что известно о задержании»). Если главное — эвакуация, задержание, решение, авария — случилось раньше, а за час добавились реакции, объяснения, требования комитетов и депутатов, отчёты, заявления, — это развитие старой ситуации, а не новое событие: no. Тема может быть молодой (age_hours мал), а ситуация — старой: смотри related. 08.12 канал отправил «Минздрав распорядился освободить ГАК на Вишеградской» — эвакуацию недельной давности, потому что её новости дня попали в новую тему. Это ложная молния, так нельзя.
 
-Вход — JSON: candidates — темы, о которых за последний час резко начали писать сербские издания, id вида C…: name — название темы; outlets_hour — сколько изданий написали за час; age_hours — сколько часов тема идёт; hour — новости за последний час по сторонам (independent — критичные к правящей партии SNS, mainstream — крупные порталы, state — государственные СМИ, progov — близкие к SNS), в квадратных скобках номер; before — что писали в этой теме раньше; posted — что канал уже отправлял об этой теме и сколько минут назад; related — другие темы, похожие на эту вспышку: часто это та же ситуация, разрезанная на несколько тем, — since (с какого дня и часа тема идёт), news (сколько в ней новостей), before и posted, как у самой темы. Ещё: recent — все посты канала за последние 36 часов, о любой теме, со временем; night — сейчас ночь; posted_today — сколько постов уже было сегодня: предел 3 — только для urgent, после него urgent не уйдёт; exceptional уходит и сверх предела, но ставь его только по правилам ниже, а не чтобы обойти предел; editor — поправки редактора канала к прошлым решениям: учитывай их как прецеденты, они важнее общих правил; «ложная молния» — пост, который опровергли после отправки: не спеши с похожим по первым сообщениям, пока его не подтвердят разные стороны или официальный источник. Поправка «пропустил — это было срочно» говорит, какие события срочны, на будущее; само пропущенное событие уже старое — не отправляй его позже, даже если канал о нём не писал.
+Вход — JSON: candidates — темы, о которых за последний час резко начали писать сербские издания, id вида C…: name — название темы; outlets_hour — сколько изданий написали за час; age_hours — сколько часов тема идёт; hour — новости за последний час по сторонам (independent — критичные к правящей партии SNS, mainstream — крупные порталы, state — государственные СМИ, progov — близкие к SNS), в квадратных скобках номер; before — что писали в этой теме раньше; posted — что канал уже отправлял об этой теме и сколько минут назад; related — другие темы, похожие на эту вспышку: часто это та же ситуация, разрезанная на несколько тем, — since (с какого дня и часа тема идёт), news (сколько в ней новостей), before и posted, как у самой темы. Ещё: recent — все посты канала за последние 36 часов, о любой теме, со временем; night — сейчас ночь; posted_today — сколько постов уже было сегодня: предел 3 — только для urgent, после него urgent не уйдёт; exceptional уходит и сверх предела, но ставь его только по правилам ниже, а не чтобы обойти предел. В конце этой инструкции — editor, поправки редактора канала к прошлым решениям: учитывай их как прецеденты, они важнее общих правил; «ложная молния» — пост, который опровергли после отправки: не спеши с похожим по первым сообщениям, пока его не подтвердят разные стороны или официальный источник. Поправка «пропустил — это было срочно» говорит, какие события срочны, на будущее; само пропущенное событие уже старое — не отправляй его позже, даже если канал о нём не писал.
 
 Срочно (urgent) — новое событие, которое меняет повседневную жизнь человека в Сербии или касается его безопасности:
 - решения власти, которые касаются жизни людей: цены, тарифы, налоги, зарплаты, пенсии, законы и правила, которые вступают в силу, отставка правительства или премьера, назначение выборов;
@@ -334,7 +335,7 @@ def line(state: dict, u: str) -> str:
 
 
 def request_of(state: dict, vectors: dict, found: list[tuple[str, list[str]]], live: dict, now: str, tz,
-               feedback: list[dict], rel: dict | None = None) -> str:
+               rel: dict | None = None) -> str:
     t = datetime.fromisoformat(now)
     day = local_day(now, tz)
     ago = lambda p: int((t - datetime.fromisoformat(p["t"])).total_seconds() // 60)
@@ -358,6 +359,16 @@ def request_of(state: dict, vectors: dict, found: list[tuple[str, list[str]]], l
                          "posted": posted(other)}
                         for other in (rel or {}).get(sid, [])],
         })
+    recent = [f'{ago(p)} мин назад: {p["text"]}' for p in live["posts"]
+              if p.get("sent") and p["t"] > (t - RECENT).isoformat()]
+    return json.dumps({"night": is_night(now, tz), "recent": recent,
+                       "posted_today": sum(1 for p in live["posts"] if p.get("sent") and p["day"] == day),
+                       "candidates": out}, ensure_ascii=False)
+
+
+def system_of(feedback: list[dict]) -> str:
+    """PROMPT и поправки редактора (editor) — одним системным промптом: он в кэше на час (stories.request). До 22.12 поправки
+    шли в каждом запросе заново, по полной цене, а меняются они раз в несколько дней."""
     editor = []
     for f in feedback[-FEEDBACK:]:
         verdict = {"ok": "верно, срочно", "no": "отправил зря — могло подождать до вечера",
@@ -369,11 +380,7 @@ def request_of(state: dict, vectors: dict, found: list[tuple[str, list[str]]], l
         if verdict and f.get("text"):
             mine = f' (ты решил: {f["why"]})' if f.get("why") else ""  # пропуск — и почему модель сочла его несрочным
             editor.append(f'{verdict}: «{f["text"]}»{mine}' + (f' — редактор: {f["reason"]}' if f.get("reason") else ""))
-    recent = [f'{ago(p)} мин назад: {p["text"]}' for p in live["posts"]
-              if p.get("sent") and p["t"] > (t - RECENT).isoformat()]
-    return json.dumps({"night": is_night(now, tz), "recent": recent,
-                       "posted_today": sum(1 for p in live["posts"] if p.get("sent") and p["day"] == day),
-                       "editor": editor, "candidates": out}, ensure_ascii=False)
+    return PROMPT + ("\n\neditor — " + json.dumps(editor, ensure_ascii=False) if editor else "")
 
 
 def decided(live: dict, sid: str, now: str) -> str:
@@ -408,14 +415,30 @@ def only_new(state: dict, vectors: dict, found: list[tuple[str, list[str]]], liv
     again = [(sid, urls, last) for sid, urls in found if (last := decided(live, sid, now))]
     if not again:
         return found
+    if not getattr(spend, "allowed", lambda _: True)("срочное повтор"):  # бюджет дня: к Opus — только темы, о которых не решали
+        print(f"Live: бюджет дня — повторный вопрос о {len(again)} темах отложен", file=sys.stderr)
+        return [(sid, urls) for sid, urls in found if sid not in {a[0] for a in again}]
+    old = set()
+    # что Haiku счёл новым, спрашиваем второй раз: 19–21.12 он пропускал Барич к Opus через раз, и все ответы, кроме
+    # одного, были «no». Настоящее новое событие должно пройти оба раза, а второй вопрос в 25 раз дешевле вопроса к Opus
+    for vote in range(VOTES):
+        rest = [a for a in again if a[0] not in old]
+        if rest and not vote_new(state, vectors, rest, live, now, tz, client, spend, old):
+            break
+    return [(sid, urls) for sid, urls in found if sid not in old]
+
+
+def vote_new(state: dict, vectors: dict, again: list[tuple[str, list[str], str]], live: dict, now: str, tz, client,
+             spend, old: set[str]) -> bool:
+    """Один вопрос Haiku о темах again (NEW_PROMPT): повторы — в old и в rejected. False — не ответил."""
     try:
         answer, usage = stories.ask_model(client, NEW_PROMPT, new_request(state, vectors, again, live, tz), NEW_SCHEMA,
                                           "medium", NEW_MODEL)
     except Exception as exc:  # noqa: BLE001 — без фильтра решает Opus, как раньше
         print(f"Live: фильтр повторов не ответил — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
-        return found
+        return False
     spend("срочное фильтр", usage)
-    old, notes = set(), []
+    notes = []
     for a in answer.get("themes", []):
         n = a.get("id", "")[1:]
         if n.isdigit() and int(n) < len(again) and a.get("new") is False:
@@ -425,9 +448,9 @@ def only_new(state: dict, vectors: dict, found: list[tuple[str, list[str]]], liv
             live["rejected"].append({"t": now, "sid": sid, "name": name, "level": "no",
                                      "reason": f'{REPEAT}{a.get("reason", "")}'})
             notes.append(f"{name[:50]} — повтор")
-    print((f"Live: фильтр повторов — тем {len(again)}, к Opus {len(again) - len(old)}"
+    print((f"Live: фильтр повторов — тем {len(again)}, новых {sum(a[0] not in old for a in again)}"
            + (f" ({'; '.join(notes)})" if notes else "") + f", ≈ ${usage['usd']:.4f}")[:500], file=sys.stderr)
-    return [(sid, urls) for sid, urls in found if sid not in old]
+    return True
 
 
 def esc(text: str) -> str:
@@ -514,7 +537,7 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
         return
     feedback = (translate.reports_api(None, "live") or {}).get("feedback", [])
     rel = related(state, vectors, found, now)
-    answer, usage = stories.ask_model(client, PROMPT, request_of(state, vectors, found, live, now, tz, feedback, rel),
+    answer, usage = stories.ask_model(client, system_of(feedback), request_of(state, vectors, found, live, now, tz, rel),
                                       SCHEMA, EFFORT, MODEL, PRICE)
     spend("срочное", usage)
     night = is_night(now, tz)

@@ -1,4 +1,4 @@
-"""Проверка тем из топа — три раза в день (AUDIT_HOURS по Белграду), в первой сборке после каждого часа.
+"""Проверка тем из топа — раз в день (AUDIT_HOURS по Белграду), в первой сборке после этого часа.
 
 Топ — stories.SHOW_TOP тем с самой высокой за день горячестью среди тех, что хоть раз были на странице
 (stories.hot); их горячесть отмечает каждая сборка (note_top). Модель (AUDIT_MODEL) читает новости, пришедшие в тему
@@ -21,7 +21,10 @@ from datetime import datetime, timedelta
 
 import stories
 
-AUDIT_HOURS = (11, 17, 23)  # по Белграду
+AUDIT_HOURS = (17,)  # по Белграду, до вечерней сводки; до 22.12 — (11, 17, 23), $0.4–0.55 в день
+# в теме от AUDIT_TRUST новостей не перечитываем то, что положила раскладка: 14–21.12 из 12,4 тыс. таких новостей чужими
+# были 122 (1%), а из 938 пришедших склейкой — 408. Половина новостей проверки — раскладка в Бариче и выборах
+AUDIT_TRUST = 1000
 AUDIT_MODEL, AUDIT_EFFORT = stories.SONNET, "medium"
 AUDIT_PRICE = stories.PRICES[stories.SONNET]  # вход / выход за 1M токенов, $
 AUDIT_KNOWN = 5  # сколько уже проверенных новостей темы модель видит для понимания, о чём она
@@ -31,7 +34,7 @@ MESSAGE = 1000  # приёмник жалоб режет сообщение до
 MESSAGES = 20  # и берёт не больше 20 за раз: отчёт длиннее уходит несколькими порциями
 REPORT_MAX = 40  # больше сообщений за одну проверку не шлём
 PLOT_URL = "https://vestomat.rs/plot/"  # страница темы (stories_live), #n<номер> — новость на ней
-ADVICE_AT = (6, "23")  # советы по правилам — раз в неделю: воскресенье (weekday), проверка в 23 — по ошибкам за 7 дней
+ADVICE_AT = (6, "17")  # советы по правилам — раз в неделю: воскресенье (weekday), проверка в 17 — по ошибкам за 7 дней
 ADVICE_PER_FINDING = 5  # сколько новостей находки идёт в советы
 
 # 24.11 проверка была строже правил: 47 «чужих» (8.7%), из них 13 — перепалка Вучича и Фриц на том же заседании.
@@ -314,7 +317,9 @@ def new_news(state: dict, sid: str, since: str) -> list[str]:
     """Новости темы, пришедшие в неё после since (ISO; пустая строка — все)."""
     # до 18.11 в audit_seen было число новостей, а не время: такую тему проверяем целиком
     since = since if isinstance(since, str) else ""
-    return [u for u in state["stories"][sid]["urls"] if arrived(state["items"][u], sid) > since]
+    urls = state["stories"][sid]["urls"]
+    return [u for u in urls if arrived(state["items"][u], sid) > since
+            and (len(urls) < AUDIT_TRUST or _path(state["items"][u])[0] != "раскладка")]
 
 
 def theme_view(state: dict, sid: str, vectors: dict | None) -> dict:
@@ -522,7 +527,7 @@ def finish(state: dict, sent: dict, answers: dict[int, dict], usd: float, ask, v
                                            "names": len(names), "fixed": fixed,
                                            "dups": len(dups), "dups_merged": sum("done" in f for f in dups),
                                            "usd": round(usd, 4)}
-    state["audits"] = dict(sorted(state["audits"].items())[-AUDIT_DAYS * len(AUDIT_HOURS):])
+    state["audits"] = dict(sorted(state["audits"].items())[-AUDIT_DAYS * 3:])  # до 22.12 проверок было три в день
     return {"found": found, "advice": advice, "week": week_stats(state, day) if weekly else None}
 
 

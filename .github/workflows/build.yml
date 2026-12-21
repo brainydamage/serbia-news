@@ -23,6 +23,12 @@ on:
         required: false
         default: false
         type: boolean
+      # раскладка всех тем заново после смены правил (stories_live.run): ≈$6, выше дневного бюджета — только вручную
+      stories_rebuild:
+        description: "Раскладка заново (≈$6)"
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [main]
 
@@ -109,6 +115,14 @@ jobs:
           key: articles-${{ github.run_id }}
           restore-keys: articles-
 
+      # расход на Claude API за день (budget.py)
+      - name: Restore budget
+        uses: actions/cache/restore@v4
+        with:
+          path: cache/budget.json
+          key: budget-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: budget-
+
       - run: python build.py
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -119,6 +133,15 @@ jobs:
           DAILY_DAY: ${{ inputs.daily_day }}
           DAILY_TO: ${{ inputs.daily_to }}
           DAILY_REASK: ${{ inputs.daily_reask }}
+          STORIES_REBUILD: ${{ inputs.stories_rebuild }}
+
+      # и после упавшей сборки: деньги она уже потратила
+      - name: Save budget
+        if: always() && hashFiles('cache/budget.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: cache/budget.json
+          key: budget-${{ github.run_id }}-${{ github.run_attempt }}
 
       # до сохранения кэша сюжетов: не запушилось — шаг падает, состояние не сохраняется, и следующая сборка
       # заморозит те же темы заново. Ветку пишет только эта сборка (concurrency), но на всякий случай — rebase

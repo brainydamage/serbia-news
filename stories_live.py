@@ -35,6 +35,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
+import budget
 import daily
 import live
 import stories
@@ -120,7 +121,9 @@ HEADLINE_RECENT = timedelta(hours=6)
 # пришли; пока пакет у модели, нового того же вида не шлём. Раскладка заново — сразу: она идёт по сборкам подряд,
 # и каждой нужны склейки предыдущей
 BATCH_DISCOUNT = 0.5
+BATCH_OUT = 3000  # токенов ответа на запрос пакета — для оценки до отправки
 BATCH_KINDS = {"merge": "склейка", "lines": "деление", "audit": "проверка дня", "recheck": "перепроверка"}
+FIRST_HOURS = timedelta(hours=12)  # состояние пропало: без разрешения на раскладку заново темы — с новостей за столько
 BATCH_GIVE_UP = timedelta(days=2)  # пакет, который столько не удаётся проверить, забываем: модель держит его сутки
 PROGRESS_FROM = 200  # с стольких новостей за сборку (раскладка заново) — прогресс в лог
 LOCAL_TZ = ZoneInfo("Europe/Belgrade")
@@ -421,7 +424,7 @@ def step_of(system: str) -> str:
     return {stories.SYSTEM_PROMPT: "раскладка", stories.RECHECK_PROMPT: "перепроверка", stories.MERGE_PROMPT: "склейка",
             stories.LINES_PROMPT: "деление", NAME_PROMPT: "имена", stories.CARD_PROMPT: "карточки",
             stories_audit.AUDIT_PROMPT: "аудит", stories_audit.PARTS_PROMPT: "аудит", stories_audit.PLACE_PROMPT: "аудит",
-            stories_audit.ADVICE_PROMPT: "аудит", stories_audit.VERIFY_PROMPT: "аудит", stories_audit.DUPS_PROMPT: "аудит", SR_HEAD_PROMPT: "заголовки sr", SLUG_PROMPT: "адреса", EPISODE_PROMPT: "эпизоды", EPISODE_ASSIGN_PROMPT: "эпизоды",
+            stories_audit.ADVICE_PROMPT: "аудит", stories_audit.VERIFY_PROMPT: "аудит", stories_audit.DUPS_PROMPT: "аудит", SR_HEAD_PROMPT: "заголовки sr", SLUG_PROMPT: "адреса", EPISODE_PROMPT: "эпизоды", EPISODE_MORE_PROMPT: "эпизоды", EPISODE_ASSIGN_PROMPT: "эпизоды",
             SUMMARY_PROMPT: "итоги"}.get(system, "другое")
 
 
@@ -429,16 +432,10 @@ def step_of(system: str) -> str:
 # делились бы заново каждую сборку, по $0.13 каждые 15 минут, пока кто-нибудь не заметит. Теперь у каждого шага — порог
 # на день: SPEND_TIMES его медианы за SPEND_WEEK прошлых дней, не меньше SPEND_FLOOR. Мелкий шаг (SPEND_SMALL) выше порога
 # до полуночи не спрашивает модель — сайт живёт дальше со старыми эпизодами, без итогов и т. п.; основной (раскладка,
-# склейка, аудит, срочное, сводка) не останавливается: без него темы замрут, — только сообщение. Выше SPEND_DAY за день
-# (без раскладки заново) стоп мелким шагам, пакетам (склейка, деление, перепроверка, аудит), сводке и срочному; раскладка
-# и то, что она спрашивает сразу, идут дальше. О каждом пороге — одно сообщение в чат бота за день
+# склейка, аудит, срочное, сводка) не останавливается: без него темы замрут, — только сообщение. Потолок дня — общий с
+# переводом, в budget.py (22.12; до того — $4 на одни темы). О каждом пороге — одно сообщение в чат бота за день
 SPEND_SMALL = {"эпизоды", "итоги", "заголовки sr", "адреса", "имена"}
 SPEND_TIMES, SPEND_FLOOR, SPEND_WEEK = 3, 0.30, 7
-# свой нижний порог: эпизоды большой темы заново — разовый расход на весь её размер (21.12 тема Барича, 9,8 тыс. новостей:
-# 66 запросов, ≈$0.30 — ровно общий порог). Предохранитель обрывал пересборку у самого конца, её итог пропадал, а наутро
-# тема снова просилась заново. $0.70 — обычные $0.06–0.08 в день плюс одна такая пересборка с запасом
-SPEND_FLOOR_STEP = {"эпизоды": 0.70}
-SPEND_DAY = 4.0  # обычный день — $1.1–1.7
 SPEND_ALERTS: list[str] = []  # сообщения этой сборки — уходят в чат после сохранения состояния (run)
 
 
@@ -451,7 +448,7 @@ def spend_limit(state: dict, day: str, step: str) -> tuple[float, float]:
     past = [v.get("steps", {}).get(step, {}).get("usd", 0.0) for d, v in sorted(state.get("spent", {}).items()) if d < day]
     past = sorted(past[-SPEND_WEEK:])
     median = past[len(past) // 2] if past else 0.0
-    return max(SPEND_TIMES * median, SPEND_FLOOR_STEP.get(step, SPEND_FLOOR)), median
+    return max(SPEND_TIMES * median, SPEND_FLOOR), median
 
 
 def spender(state: dict, day: str):
@@ -471,14 +468,10 @@ def spender(state: dict, day: str):
             SPEND_ALERTS.append(text)
             print(f"Сюжеты: {text}", file=sys.stderr)
 
-    def total_now() -> float:
-        today = spent.get(day, {})
-        return today.get("usd", 0.0) - today.get("rebuild", 0.0)
-
-    def allowed(step: str) -> bool:
+    def allowed(step: str, need: float = 0.0) -> bool:
         if spend.rebuilding or step in spend.finishing:
             return True
-        if step != "раскладка" and total_now() >= SPEND_DAY:
+        if not budget.allowed(step, need):
             return False
         return step not in SPEND_SMALL or spent.get(day, {}).get("steps", {}).get(step, {}).get("usd", 0.0) < spend_limit(state, day, step)[0]
 
@@ -494,21 +487,30 @@ def spender(state: dict, day: str):
         name, step = step, total.setdefault("steps", {}).setdefault(step, {"calls": 0, "usd": 0.0})
         step["calls"] += 1
         step["usd"] = round(step["usd"] + usage["usd"], 6)
+        budget.add(name, usage["usd"], rebuild=spend.rebuilding)
         if spend.rebuilding:
             return
         limit, median = spend_limit(state, day, name)
         if step["usd"] >= limit:
             tell(name, f"⚠️ Расход: шаг «{name}» за сегодня ${step['usd']:.2f}, обычно ${median:.2f} в день (порог ${limit:.2f}). "
                        + ("Шаг остановлен до полуночи." if name in SPEND_SMALL else "Шаг не останавливаю: без него темы замрут — проверь."))
-        if total_now() >= SPEND_DAY:
-            tell("день", f"⛔ Расход за день ${total_now():.2f} — выше потолка ${SPEND_DAY:.2f}. До полуночи остановлено "
-                         "всё, кроме раскладки: склейка, аудит, сводка, срочное, эпизоды, итоги.")
+        day_budget()
+
+    def day_budget() -> None:
+        """Сообщения о бюджете дня (вместе с переводом)."""
+        now = budget.total()
+        if now >= budget.HARD:
+            tell(f"потолок {budget.today()}", f"⛔ Расход за сутки ${now:.2f} — потолок. До полуночи по UTC остановлено всё: новые новости "
+                                              "выходят без перевода и не попадают в темы.")
+        elif now >= budget.SOFT:
+            tell(f"бюджет {budget.today()}", f"⚠️ Расход за сутки ${now:.2f} — выше обычных ${budget.SOFT:.2f}. До полуночи по UTC без аудита, "
+                                             "эпизодов, итогов и новых имён тем; перевод, раскладка, срочное и сводка идут.")
 
     def left(step: str) -> float:
         """Сколько шагу ещё можно потратить сегодня: до его порога (мелкий шаг) и до потолка дня."""
         if spend.rebuilding:
             return float("inf")
-        room = SPEND_DAY - total_now()
+        room = budget.left(step)
         if step in SPEND_SMALL:
             used = spent.get(day, {}).get("steps", {}).get(step, {}).get("usd", 0.0)
             room = min(room, spend_limit(state, day, step)[0] - used)
@@ -517,6 +519,7 @@ def spender(state: dict, day: str):
     # finishing — шаги, которые доводят начатое до конца: предохранитель их не обрывает (эпизоды заново: оборванная
     # пересборка не сохраняется, и деньги за неё пропали бы зря). Начинают такое, только если влезает в left
     spend.allowed, spend.rebuilding, spend.left, spend.finishing = allowed, False, left, set()
+    spend.day_budget, spend.tell = day_budget, tell
     return spend
 
 
@@ -537,11 +540,18 @@ def ask_with_spending(client, spend):
     return ask
 
 
+def batch_usd(calls: list[tuple]) -> float:
+    """Во сколько обойдётся пакет, примерно: знаки запроса — в токены (кириллица — ≈2.3 знака), ответ — BATCH_OUT токенов."""
+    return sum(((len(c[0]) + len(c[1])) / 2.3 * price[0] + BATCH_OUT * price[1]) / 1e6 * BATCH_DISCOUNT
+               for c in calls for price in [c[5] or stories.PRICES[c[4]]])
+
+
 def send(client, state: dict, kind: str, calls: list[tuple], sent: dict, now: str, ask) -> tuple[dict, float] | None:
     """Запросы calls — [(system, content, schema, effort, model, price)] — пакетом вида kind (BATCH_KINDS); sent —
     что понадобится, чтобы применить ответы. Ушли пакетом — None: ответы соберёт collect. Пакет не ушёл или
     спрашивать нечего — ответы сразу: ({номер запроса: ответ}, во что обошлись)."""
-    if calls and not all(getattr(ask, "allowed", lambda _: True)(step_of(c[0])) for c in calls):
+    need = batch_usd(calls)
+    if calls and not all(getattr(ask, "allowed", lambda *_: True)(step_of(c[0]), need) for c in calls):
         print(f"Сюжеты: пакет «{BATCH_KINDS[kind]}» не отправлен — предохранитель расходов", file=sys.stderr)
         return None
     if calls:
@@ -551,6 +561,7 @@ def send(client, state: dict, kind: str, calls: list[tuple], sent: dict, now: st
             state.setdefault("batches", {})[kind] = {
                 "id": batch.id, "t": now, "steps": [step_of(c[0]) for c in calls],
                 "prices": [c[5] or stories.PRICES[c[4]] for c in calls], **sent}
+            budget.reserve(kind, need)
             return None
         except Exception as exc:  # noqa: BLE001
             print(f"Сюжеты: пакет «{BATCH_KINDS[kind]}» не ушёл, спрашиваем сразу — {type(exc).__name__}: {exc}"[:300],
@@ -576,7 +587,9 @@ def collect(client, state: dict, now: str, spend) -> dict[str, tuple[dict, dict,
             print(f"Сюжеты: пакет «{BATCH_KINDS[kind]}» не проверить — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
             if datetime.fromisoformat(now) - datetime.fromisoformat(sent["t"]) > BATCH_GIVE_UP:
                 del state["batches"][kind]
+                budget.reserve(kind, 0)
             continue
+        budget.reserve(kind, 0)
         answers, usd = {}, 0.0
         for r in results:
             k = int(r.custom_id)
@@ -602,6 +615,7 @@ def cancel(client, state: dict) -> None:
     """Раскладка заново: пакеты, ещё ждущие ответа, — отменить. Их ответы про сюжеты прежней раскладки, применить их
     не к чему, а запросы, до которых модель не дошла, при отмене не оплачиваются."""
     for kind, sent in state.get("batches", {}).items():
+        budget.reserve(kind, 0)
         try:
             client.messages.batches.cancel(sent["id"])
             print(f"Сюжеты: пакет «{BATCH_KINDS[kind]}» отменён — раскладываем заново", file=sys.stderr)
@@ -748,7 +762,12 @@ def run(archive: dict, sections: dict) -> None:
             # пары, признанные разными по прежним правилам склейки, спрашиваем заново, когда одна из тем вырастет
             state["checked"] = {}
         state["fingerprint"] = fingerprint()
-    if state.get("fingerprint") != fingerprint() or state.get("start") != START:
+    asks_rebuild = state.get("fingerprint") != fingerprint() or state.get("start") != START
+    held = asks_rebuild and os.environ.get("STORIES_REBUILD") != "true"
+    if held and not state.get("fingerprint"):  # состояние пропало: темы — с новостей последних часов, а не всего архива
+        state |= {"start": START, "fingerprint": fingerprint(), "rebuilt": now,
+                  "since": (datetime.fromisoformat(now) - FIRST_HOURS).isoformat()}
+    if asks_rebuild and not held:
         rebuilt = "правила изменились" if state.get("start") == START else "новое начало" if state.get("start") else "начало"
         cancel(client, state)
         try:  # темы прежней раскладки — в архив: их адреса не должны пропасть
@@ -766,7 +785,7 @@ def run(archive: dict, sections: dict) -> None:
     if gone := drop_late(state, vectors):
         print(f"Сюжеты: убрано из тем {gone} поздних новостей (опубликованы раньше, чем пришли, больше чем на "
               f"{LATE.days} дня)", file=sys.stderr)
-    since = max(START, (datetime.fromisoformat(now) - stories.LIVE).isoformat())
+    since = max(START, (datetime.fromisoformat(now) - stories.LIVE).isoformat(), state.get("since", ""))
     wait = (datetime.fromisoformat(now) - WAIT_TRANSLATION).isoformat()
     items = [(u, a) for u, a in archive.items()
              if u not in state["items"] and a["source"] in known and stories.eligible(a) and a["seen"] >= since
@@ -788,6 +807,10 @@ def run(archive: dict, sections: dict) -> None:
     day = datetime.fromisoformat(now).astimezone(LOCAL_TZ).date().isoformat()
     spend = spender(state, day)
     spend.rebuilding = bool(rebuilt)
+    if held:
+        spend.tell("раскладка заново", "⚠️ Темы просят раскладку заново (изменились правила или пропало состояние) — ≈$6, выше бюджета "
+                                       "дня. Без разрешения не начинаю: новые новости идут в темы как обычно. Разрешить — запуск build "
+                                       "в GitHub Actions с галочкой «Раскладка заново».")
     ask = ask_with_spending(client, spend)
     usd, merges = state.get("spent", {}).get(day, {}).get("usd", 0), len(state.get("merges", []))
     # ответы пакетов прошлых сборок — до новых новостей: склейки и выделения применяем к раскладке, которую видела модель
@@ -806,6 +829,9 @@ def run(archive: dict, sections: dict) -> None:
     decided = laid = 0
     started, step = time.monotonic(), max(len(items) // 10, 1)  # большая раскладка — в лог примерно каждые 10%
     for seen, group in sorted(builds.items()):
+        if not spend.allowed("раскладка"):  # остальные новости разложит первая сборка нового дня
+            print(f"Сюжеты: бюджет дня израсходован — {len(items) - laid} новостей ждут раскладки", file=sys.stderr)
+            break
         decided += stories.update(state, group, seen, vectors, ask, later=not rebuilt)["decided"]
         if stories.merge_due(state, seen, soon=not rebuilt) and "merge" not in state.get("batches", {}):
             merged += (stories.merge(state, seen, vectors, ask)["merged"] if rebuilt
@@ -849,7 +875,7 @@ def run(archive: dict, sections: dict) -> None:
         if got := send(client, state, "lines", calls, sent, now, ask):
             c, f = apply_lines(state, now, sent, got[0])
             checked, found = checked + c, found + f
-    # проверка топа — три раза в день (stories_audit.AUDIT_HOURS), пакетом; отчёт — в сборке, в которую придут ответы.
+    # проверка топа — раз в день (stories_audit.AUDIT_HOURS), пакетом; отчёт — в сборке, в которую придут ответы.
     # Ошибка проверки не роняет сборку: не пришли ответы — отправим заново в следующей
     audit, audit_day = None, ""
     if "audit" in arrived or stories_audit.due(state, now, LOCAL_TZ):
@@ -915,6 +941,7 @@ def run(archive: dict, sections: dict) -> None:
     daily.post(state, vectors, now, LOCAL_TZ, spend)
     # срочное в @vestomat_live — каждую сборку, если тема резко пошла и модель сочла её срочной (live.py)
     live.post(state, vectors, now, LOCAL_TZ, spend)
+    spend.day_budget()
     save_state(state, vectors)
     if SPEND_ALERTS:  # предохранитель расходов — в чат бота, после сохранения: отметка «написали» уже в состоянии
         translate.reports_api({"results": [{"text": t} for t in SPEND_ALERTS]}, "stories")
@@ -1812,6 +1839,10 @@ EPISODE_PLAN = 80  # сколько заголовков за всё время 
 EPISODE_PLAN_RECENT, EPISODE_RECENT = 40, timedelta(hours=48)  # и ещё столько — за последние 48 часов: новые повороты
 EPISODE_CHUNK = 150  # сколько новостей относить к эпизодам за запрос
 EPISODE_WORKERS = 6  # запросов одновременно при сборке эпизодов заново
+# 21.12 тема Барича (10 тыс. новостей) делилась заново два раза за сутки, по 66 запросов — $0.6 из $2.8 дня. Поэтому тема
+# от EPISODES_WHOLE новостей заново не делится: новости «ни к одному» дают новые эпизоды к прежним (more_episodes, 2–4 запроса)
+EPISODES_WHOLE = 1500
+EPISODES_MAX = 18  # с добавленными
 EPISODE_NEW = (15, 0.03)  # эпизоды заново, когда «ни к одному» набралось столько новостей или такая доля темы
 EPISODE_EFFORT = "medium"
 # сколько стоит один запрос эпизодов — для прикидки пересборки (21.12: 65 запросов пересборки Барича — $0.285, по $0.0044;
@@ -1823,6 +1854,11 @@ EPISODE_PROMPT = """Ты делишь большую тему агрегатор
 Выдели от 4 до 12 эпизодов — отдельных событий или линий внутри темы, которые читатель захочет читать по отдельности. Эпизод — одно событие или цепочка шагов одного участника (выдвижение, сбор подписей и регистрация одного кандидата; решения одного органа по одному вопросу), а не тип новостей и не набор слов. Эпизоды не пересекаются: любая новость темы должна подходить ровно к одному. Заметное событие — свой эпизод, даже если оно свежее и новостей о нём пока мало; мелочи одного рода — вместе.
 Для каждого верни id (E0, E1, …), ru — название по-русски, sr — то же по-сербски латиницей, about — одной фразой по-русски, какие новости сюда относятся (и, если есть похожий эпизод, — чем они отличаются): общим описанием, а не перечнем уже известных случаев — к эпизоду должны подойти и новые новости того же рода (не «снятие кандидатур Шаровича и Антониевича», а «кандидаты, которые сняли кандидатуру или не смогли выдвинуться»).
 Название — от двух до шести слов, как подзаголовок раздела: именительный падеж, без глагола в личной форме, без оценок, без кавычек вокруг и без точки в конце («Выбор председателя Скупщины», «Нападение на Лидию Вукичевич», «Выдвижение Ивицы Дачича»). Не повторяй название темы. Имена людей и организаций по-сербски — в сербском написании (Vukićević, Čupić, SNS)."""
+EPISODE_MORE_PROMPT = """Большая тема агрегатора новостей о Сербии уже разделена на эпизоды. Накопились новости, которые ни к одному не подошли, — выдели среди них новые эпизоды.
+Вход — JSON: theme — название темы; episodes — нынешние эпизоды: ru — название, about — какие новости к нему относятся; news — новости, не подошедшие ни к одному, с датами.
+Верни от 0 до 4 новых эпизодов — отдельных событий или линий, о которых в news несколько новостей. Новый эпизод не пересекается с нынешними. Разрозненные мелочи в эпизод не собирай: нет заметных событий — верни пустой список.
+Для каждого верни id (E0, E1, …), ru — название по-русски, sr — то же по-сербски латиницей, about — одной фразой по-русски, какие новости сюда относятся.
+Название — от двух до шести слов, как подзаголовок раздела: именительный падеж, без глагола в личной форме, без оценок, без кавычек вокруг и без точки в конце. Не повторяй название темы. Имена людей и организаций по-сербски — в сербском написании (Vukićević, Čupić, SNS)."""
 EPISODE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -2389,6 +2425,13 @@ def plan_episodes(state: dict, sid: str, ask) -> list[dict]:
     content = json.dumps({"theme": state.get("names", {}).get(sid, ""), "count": len(urls),
                           "news": list(dict.fromkeys(_episode_line(state, u) for u in picked))}, ensure_ascii=False)
     answer, _ = ask(EPISODE_PROMPT, content, EPISODE_SCHEMA, EPISODE_EFFORT)
+    eps = _episodes_of(answer)
+    if len(eps) < 2:
+        raise ValueError(f"эпизодов {len(eps)}")
+    return eps
+
+
+def _episodes_of(answer: dict) -> list[dict]:
     eps, seen = [], set()
     for x in answer["episodes"]:
         ru = stories.clean_name(x.get("ru", ""))
@@ -2396,9 +2439,30 @@ def plan_episodes(state: dict, sid: str, ask) -> list[dict]:
             seen.add(x["id"])
             eps.append({"id": x["id"], "ru": ru, "sr": stories.clean_name(x.get("sr", "")) or ru,
                         "about": " ".join(x.get("about", "").split())})
-    if len(eps) < 2:
-        raise ValueError(f"эпизодов {len(eps)}")
     return eps
+
+
+def more_episodes(state: dict, sid: str, stored: dict, ask) -> int:
+    """Новые эпизоды большой темы из новостей «ни к одному» (EPISODE_MORE_PROMPT) — к прежним, те не трогаем. Меняет stored;
+    возвращает, сколько добавлено."""
+    none = set(stored["none"])
+    urls = sorted((u for u in state["stories"][sid]["urls"] if state["items"][u]["n"] in none), key=lambda u: _when(state, u))
+    picked = urls[::max(len(urls) // (EPISODE_PLAN + EPISODE_PLAN_RECENT), 1)]
+    content = json.dumps({"theme": state.get("names", {}).get(sid, ""),
+                          "episodes": [{"ru": ep["ru"], "about": ep["about"]} for ep in stored["eps"]],
+                          "news": list(dict.fromkeys(_episode_line(state, u) for u in picked))}, ensure_ascii=False)
+    answer, _ = ask(EPISODE_MORE_PROMPT, content, EPISODE_SCHEMA, EPISODE_EFFORT)
+    first = max((int(ep["id"][1:]) for ep in stored["eps"] if ep["id"][1:].isdigit()), default=-1) + 1
+    room = max(EPISODES_MAX - len(stored["eps"]), 0)
+    new = [{**ep, "id": f"E{first + k}"} for k, ep in enumerate(_episodes_of(answer)[:room])]
+    if new:
+        got = assign_episodes(state, sid, new, urls, ask, EPISODE_WORKERS)
+        new = [{**ep, "ns": ns} for ep in new if (ns := sorted(n for n, e in got.items() if e == ep["id"]))]
+        stored["eps"] = stored["eps"] + new
+        none -= {n for ep in new for n in ep["ns"]}
+    stored["none"] = sorted(none)
+    stored["none_at"] = len(none)
+    return len(new)
 
 
 def assign_episodes(state: dict, sid: str, eps: list[dict], urls: list[str], ask, workers: int = 1) -> dict[int, str]:
@@ -2451,14 +2515,19 @@ def name_episodes(state: dict, vectors: dict, ask, sids: list[str]) -> int:
         # «ни к одному» считаем только с прошлой сборки эпизодов: сразу после неё их бывает 4% (104 в теме выборов),
         # и порог заставлял бы делить заново каждую сборку
         fresh = not stored or "about" not in stored["eps"][0]
-        if (fresh or len(urls) >= stored["size"] * EPISODES_REDO
+        whole = len(urls) < EPISODES_WHOLE
+        if (fresh or whole and len(urls) >= stored["size"] * EPISODES_REDO
                 or len(none) - stored.get("none_at", len(none)) >= max(EPISODE_NEW[0], EPISODE_NEW[1] * len(urls))):
             # пересборка — разовый расход на весь размер темы: начинаем, только если она влезает в остаток дня,
             # и тогда доводим до конца, предохранитель её не обрывает (spend.finishing)
-            cost = (-(-len(urls) // EPISODE_CHUNK) + 1) * EPISODE_CALL_USD
+            cost = (-(-(len(urls) if fresh or whole else len(none)) // EPISODE_CHUNK) + 1) * EPISODE_CALL_USD
             spend = getattr(ask, "spend", None)
-            room = spend.left("эпизоды") if spend else float("inf")
-            if cost <= room:
+            room = min(spend.left("эпизоды"), spend.left("эпизоды заново")) if spend else float("inf")
+            if cost <= room and not (fresh or whole):
+                added = more_episodes(state, sid, stored, ask)
+                print(f"Сюжеты: эпизоды {sid} — новых к прежним: {added}", file=sys.stderr)
+                none = set(stored["none"])
+            elif cost <= room:
                 if spend:
                     spend.finishing.add("эпизоды")
                 try:
@@ -2472,7 +2541,8 @@ def name_episodes(state: dict, vectors: dict, ask, sids: list[str]) -> int:
                 store[sid]["none_at"] = len(store[sid]["none"])
                 redone += 1
                 continue
-            print(f"Сюжеты: эпизоды {sid} заново отложены — ≈${cost:.2f}, а до порога осталось ${max(room, 0):.2f}", file=sys.stderr)
+            else:
+                print(f"Сюжеты: эпизоды {sid} заново отложены — ≈${cost:.2f}, а до порога осталось ${max(room, 0):.2f}", file=sys.stderr)
             if fresh:  # относить новые новости не к чему
                 continue
         placed = {n for ep in stored["eps"] for n in ep["ns"]} | none

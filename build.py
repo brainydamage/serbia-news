@@ -1085,6 +1085,8 @@ def main() -> int:
         print(f"Сюжеты пропущены: {exc}", file=sys.stderr)
     else:
         stories_live.safe_run(archive, {s["id"]: s["title_ru"] for s in config["sections"]})
+    import budget
+    budget.report()
     # личный монитор Polymarket (worker/src/market.js): новые новости о выборе премьера и кандидатах — после сюжетов, чтобы
     # у каждой была тема: по ней монитор склеивает пересказы одной истории (с 09.12; до того слал каждый пересказ)
     import market_news
