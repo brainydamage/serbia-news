@@ -1968,6 +1968,18 @@ def share_parts() -> tuple[str, str]:
     return css[0], js[0]
 
 
+def winter_parts() -> tuple[str, str, str]:
+    """Праздничный скин (бадняк, искры, снежинки в шапке) — те же стили и скрипты, что на главной: куски template.html
+    между метками /*winter-css*/, /*winter-head*/ (классы по дате — до шапки) и /*winter*/ (искры и снежинки — после).
+    Меток нет — без скина."""
+    text = TEMPLATE_FILE.read_text("utf-8")
+    parts = [re.findall(rf"/\*{m}\*/(.*?)/\*/{m}\*/", text, re.S) for m in ("winter-css", "winter-head", "winter")]
+    if any(len(p) != 1 for p in parts):
+        return "", "", ""
+    css, head, body = (p[0] for p in parts)
+    return css, f"<script>{head}</script>", f"<script>{body}</script>"
+
+
 def plate_parts() -> tuple[str, str]:
     """Плашка новости — тот же код и те же стили, что на главной: куски template.html между метками /*plate*/ и
     /*plate-css*/. Так страница темы не расходится с главной, когда плашку меняют."""
@@ -2746,6 +2758,7 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
     stories_data = []
     plate_css, plate_js = plate_parts()
     share_css, share_js = share_parts()
+    winter_css, winter_head, winter_script = winter_parts()
     share_script = ("<script>" + share_js + "document.querySelectorAll('.share').forEach(b => b.addEventListener('click', () => "
                     "shareLink(b.dataset.url, b.dataset.title, 'share-theme', b.dataset.lang, b)));</script>")
     try:
@@ -2810,7 +2823,7 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
             scripts = (f'<div class="seg" id="script" title="Srpski tekst: kao u originalu, latinicom ili ćirilicom"{hide}>'
                        '<button data-v="orig">Original</button><button data-v="lat">Lat</button>'
                        '<button data-v="cyr">Ћир</button></div>')
-            site = (f'<div class="topline" id="info"></div><header class="site"><div class="bar"><div class="brand">'
+            site = (f'{winter_head}<div class="topline" id="info"></div><header class="site"><div class="bar"><div class="brand">'
                     f'<a class="name" href="{home}"><img class="logo" src="/icon.svg" width="28" height="28" alt="Vestomat">'
                     f'{e(L["site"])}</a><span class="updated" id="updated"><b>Vestomat</b> · {L["updated"]} '
                     f'{local(now, "%H:%M")}</span></div><div class="controls">{scripts}<div class="seg" id="lang">{langs}</div>'
@@ -2820,10 +2833,11 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
                     f'<button class="to-top" id="to-top" type="button" hidden title="{L["to_top"]}" aria-label="{L["to_top"]}">↑</button>')
             # в поиске — только хабы /sr/plot/ и /ru/plot/: адрес вечный, а страница темы пропадает (404), когда тема уходит
             robots = ("" if (not here if index is None else index) else '<meta name="robots" content="noindex,nofollow">') + og
-            return SR_HEAD.format(title=e(title), style=plate_css + share_css + SR_STYLE + ARHIV_STYLE, lang=L["html_lang"], site=site, robots=robots)
+            return SR_HEAD.format(title=e(title), style=plate_css + share_css + SR_STYLE + ARHIV_STYLE + winter_css, lang=L["html_lang"], site=site, robots=robots)
 
         script = (SR_SCRIPT.replace("MIN", L["min"]).replace("HOURS", L["h"])
-                  + HEADER_SCRIPT.replace("/*CFG*/", json.dumps({"lang": lang, **L["info"]}, ensure_ascii=False)))
+                  + HEADER_SCRIPT.replace("/*CFG*/", json.dumps({"lang": lang, **L["info"]}, ensure_ascii=False))
+                  + winter_script)
         cards, pages = [], {}
         for k, sid in enumerate(shown, 1):
             story = state["stories"][sid]

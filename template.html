@@ -464,7 +464,104 @@ footer a { color: var(--text); }
   .details { margin: 0 0 0 50px; }
   .more { padding: 6px 0; }
 }
+
+/*winter-css*/
+/* ---------- праздничный скин: Новый год, Божич, Српска нова година ---------- */
+/* с 15 декабря по 14 января (сербский Новый год): ветка бадняка у логотипа (w-badnjak), она тлеет и от неё летят искры —
+   «koliko varnica, toliko sreće» (w-sparks), снежинки только в шапке (w-snow). Классы и искры со снежинками
+   ставит скрипт между метками winter. Те же куски stories_live.py (winter_parts) вставляет на страницы тем и архива */
+.w-badnjak .brand :is(h1, .name) { position: relative; }
+/* шапка на компьютере липнет к верху окна: без запаса сверху ветка (она выше названия на 20px) обрезалась бы краем */
+@media (min-width: 641px) { .w-badnjak header .bar { padding-top: 24px; } }
+.w-badnjak .brand :is(h1, .name)::before {
+  content: ""; position: absolute; left: 13px; top: -20px; width: 44px; height: 33px; pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 30'%3E%3Cpath d='M8 25Q20 18 37 4' fill='none' stroke='%236b4423' stroke-width='1.8' stroke-linecap='round'/%3E%3Cpath d='M0 0C1.5-1.6 2.6-.6 3.4-2.2C4.4-.9 5.4-2.8 6.6-2.4C7.4-1 8.6-2.6 9.8-1.8C10.6-1 11.6-.6 12 0C11.6.6 10.6 1 9.8 1.8C8.6 2.6 7.4 1 6.6 2.4C5.4 2.8 4.4.9 3.4 2.2C2.6.6 1.5 1.6 0 0Z' fill='%239c6b24' transform='translate%2817 20%29 rotate%28-100%29 scale%281.3%29'/%3E%3Cpath d='M0 0C1.5-1.6 2.6-.6 3.4-2.2C4.4-.9 5.4-2.8 6.6-2.4C7.4-1 8.6-2.6 9.8-1.8C10.6-1 11.6-.6 12 0C11.6.6 10.6 1 9.8 1.8C8.6 2.6 7.4 1 6.6 2.4C5.4 2.8 4.4.9 3.4 2.2C2.6.6 1.5 1.6 0 0Z' fill='%23c9973f' transform='translate%2822 16%29 rotate%288%29 scale%281.3%29'/%3E%3Cpath d='M0 0C1.5-1.6 2.6-.6 3.4-2.2C4.4-.9 5.4-2.8 6.6-2.4C7.4-1 8.6-2.6 9.8-1.8C10.6-1 11.6-.6 12 0C11.6.6 10.6 1 9.8 1.8C8.6 2.6 7.4 1 6.6 2.4C5.4 2.8 4.4.9 3.4 2.2C2.6.6 1.5 1.6 0 0Z' fill='%23b7832f' transform='translate%2829 10%29 rotate%28-58%29 scale%281.3%29'/%3E%3Cpath d='M10 23.5l-6-4.5-1 5.5zM10 23.5l3.5 6 3-4z' fill='%23c6363c'/%3E%3Ccircle cx='10' cy='23.5' r='2' fill='%23a32a30'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+/* искры — в той же рамке, что ветка: точки на ветке заданы в долях её рисунка (40×30) */
+.sparks { position: absolute; left: 13px; top: -20px; width: 44px; height: 33px; pointer-events: none; }
+/* ветка тлеет: тёплое пятно у банта то разгорается, то гаснет */
+.sparks::before {
+  content: ""; position: absolute; left: 20%; top: 80%; width: 46px; height: 46px; margin: -23px; border-radius: 50%; z-index: -1;
+  background: radial-gradient(closest-side, rgb(255 170 60 / .55), rgb(255 140 40 / .2) 55%, transparent);
+  animation: smoulder 3.2s ease-in-out infinite alternate;
+}
+@keyframes smoulder { from { opacity: .35; transform: scale(.85); } to { opacity: 1; transform: scale(1.1); } }
+/* искра: горячая серединка, вспыхивает, вьётся вверх, на полпути мигает и гаснет */
+.sparks i {
+  position: absolute; left: var(--x); top: var(--y); width: var(--s); height: var(--s); margin: calc(var(--s) / -2); border-radius: 50%; opacity: 0;
+  background: radial-gradient(circle, #fff7d6 0 30%, #ffbe45 60%, #ff7a1a);
+  box-shadow: 0 0 6px 2px rgb(255 150 40 / .75), 0 0 14px 4px rgb(255 120 30 / .3);
+  animation: spark var(--d) ease-out var(--delay) infinite;
+}
+@keyframes spark {
+  0% { opacity: 0; transform: translate(0, 0) scale(1.2); }
+  5% { opacity: 1; }
+  18% { opacity: .55; transform: translate(calc(var(--dx) * -.4), -12px) scale(1); }
+  26% { opacity: 1; }
+  50%, 100% { opacity: 0; transform: translate(var(--dx), -38px) scale(.25); }
+}
+/* снежинки — за кнопками шапки, на её фоне; шапка — свой слой (z-index), иначе они ушли бы под фон страницы */
+:root { --flake: #7e9fc2; }
+@media (prefers-color-scheme: dark) { :root { --flake: #e6eef8; } }
+.flurry { position: absolute; inset: 0; overflow: hidden; z-index: -1; pointer-events: none; }
+.flurry i {
+  position: absolute; left: var(--x); top: -14px; width: var(--s); height: var(--s); opacity: 0;
+  background: var(--flake); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-12 -12 24 24'%3E%3Cpath d='M0.0 0.0L0.0 -10.0M0.0 -5.0L-3.0 -8.0M0.0 -5.0L3.0 -8.0M0.0 -8.2L-1.8 -10.0M0.0 -8.2L1.8 -10.0M0.0 0.0L8.7 -5.0M4.3 -2.5L5.4 -6.6M4.3 -2.5L8.4 -1.4M7.1 -4.1L7.8 -6.6M7.1 -4.1L9.6 -3.4M-0.0 0.0L8.7 5.0M4.3 2.5L8.4 1.4M4.3 2.5L5.4 6.6M7.1 4.1L9.6 3.4M7.1 4.1L7.8 6.6M-0.0 0.0L0.0 10.0M0.0 5.0L3.0 8.0M0.0 5.0L-3.0 8.0M0.0 8.2L1.8 10.0M0.0 8.2L-1.8 10.0M0.0 -0.0L-8.7 5.0M-4.3 2.5L-5.4 6.6M-4.3 2.5L-8.4 1.4M-7.1 4.1L-7.8 6.6M-7.1 4.1L-9.6 3.4M0.0 0.0L-8.7 -5.0M-4.3 -2.5L-8.4 -1.4M-4.3 -2.5L-5.4 -6.6M-7.1 -4.1L-9.6 -3.4M-7.1 -4.1L-7.8 -6.6' stroke='%23000' stroke-width='1.5' stroke-linecap='round' fill='none'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-12 -12 24 24'%3E%3Cpath d='M0.0 0.0L0.0 -10.0M0.0 -5.0L-3.0 -8.0M0.0 -5.0L3.0 -8.0M0.0 -8.2L-1.8 -10.0M0.0 -8.2L1.8 -10.0M0.0 0.0L8.7 -5.0M4.3 -2.5L5.4 -6.6M4.3 -2.5L8.4 -1.4M7.1 -4.1L7.8 -6.6M7.1 -4.1L9.6 -3.4M-0.0 0.0L8.7 5.0M4.3 2.5L8.4 1.4M4.3 2.5L5.4 6.6M7.1 4.1L9.6 3.4M7.1 4.1L7.8 6.6M-0.0 0.0L0.0 10.0M0.0 5.0L3.0 8.0M0.0 5.0L-3.0 8.0M0.0 8.2L1.8 10.0M0.0 8.2L-1.8 10.0M0.0 -0.0L-8.7 5.0M-4.3 2.5L-5.4 6.6M-4.3 2.5L-8.4 1.4M-7.1 4.1L-7.8 6.6M-7.1 4.1L-9.6 3.4M0.0 0.0L-8.7 -5.0M-4.3 -2.5L-8.4 -1.4M-4.3 -2.5L-5.4 -6.6M-7.1 -4.1L-9.6 -3.4M-7.1 -4.1L-7.8 -6.6' stroke='%23000' stroke-width='1.5' stroke-linecap='round' fill='none'/%3E%3C/svg%3E") center / contain no-repeat;
+  animation: flurry var(--d) linear var(--delay) infinite;
+}
+@keyframes flurry {
+  0% { top: -14px; opacity: 0; transform: translateX(0) rotate(0); }
+  15%, 80% { opacity: var(--o); }
+  100% { top: 100%; opacity: 0; transform: translateX(var(--dx)) rotate(120deg); }
+}
+/* Бадњи дан: бадняк в этот вечер жгут — пятно больше и ярче, дышит чаще, искры крупнее (и их вдвое больше, см. скрипт) */
+.w-badnji .sparks::before {
+  width: 76px; height: 76px; margin: -38px; animation-duration: 1.7s;
+  background: radial-gradient(closest-side, rgb(255 180 70 / .8), rgb(255 120 30 / .35) 55%, transparent);
+}
+.w-badnji .sparks i { box-shadow: 0 0 8px 3px rgb(255 150 40 / .85), 0 0 18px 6px rgb(255 110 20 / .35); }
+/* салют: ракета поднимается от низа шапки, на высоте --y разлетается искрами (смещения --tx/--ty считает скрипт),
+   они чуть оседают и гаснут. Как и снежинки — за кнопками */
+.salute { position: absolute; inset: 0; overflow: hidden; z-index: -1; pointer-events: none; }
+.salute b {
+  position: absolute; left: var(--x); top: var(--y); width: 2px; height: 12px; margin: 0 -1px; border-radius: 1px; opacity: 0;
+  background: linear-gradient(var(--c), transparent); animation: rocket .55s ease-out forwards;
+}
+@keyframes rocket { 0% { opacity: .9; transform: translateY(var(--rise)); } 100% { opacity: 0; transform: translateY(0); } }
+.salute i {
+  position: absolute; left: var(--x); top: var(--y); width: 4px; height: 4px; margin: -2px; border-radius: 50%; opacity: 0;
+  background: var(--c); box-shadow: 0 0 6px 1px var(--c); animation: burst var(--d) cubic-bezier(.15, .7, .3, 1) .5s forwards;
+}
+@keyframes burst {
+  0% { opacity: 1; transform: translate(0, 0) scale(1.2); }
+  60% { opacity: .9; transform: translate(calc(var(--tx) * .92), calc(var(--ty) * .92)) scale(1); }
+  100% { opacity: 0; transform: translate(var(--tx), calc(var(--ty) + 14px)) scale(.4); }
+}
+/* 7 января — Божић: строкой под «обновлено …» (рядом не влезает — обрезалось бы многоточием) */
+.w-bozic .updated::after { content: "Hristos se rodi!"; display: block; color: #c6363c; font-weight: 700; }
+.w-bozic :is(:lang(ru), :lang(sr-Cyrl)) .updated::after { content: "Христос се роди!"; }
+@media (max-width: 640px) {
+  .w-badnjak .brand :is(h1, .name)::before, .sparks { left: 11px; top: -13px; width: 34px; height: 26px; }
+  .w-snow header, .w-salute header { position: relative; z-index: 5; }
+}
+@media (prefers-reduced-motion: reduce) { .sparks i, .flurry, .salute { display: none; } .sparks::before { animation: none; opacity: .6; } }
+/*/winter-css*/
 </style>
+<script>/*winter-head*/
+// праздничный скин (стили — между метками winter-css): с 15 декабря по 14 января — ветка бадняка у логотипа, искры
+// от неё, снежинки в шапке. По дням (время читателя): 31.12 и 1.01 — салют в шапке (salute), 6.01, Бадњи дан —
+// бадняк горит ярче, искр вдвое больше (badnji), 7.01 — «Hristos se rodi!» под «обновлено» (bozic).
+// Классы — до отрисовки шапки: под ветку шапка выше, иначе она прыгнула бы при загрузке.
+// ?winter=0 — без скина, ?winter=1 — всё вне сезона, ?winter=badnjak,sparks,salute — только названные
+(() => {
+  const q = new URLSearchParams(location.search).get("winter"), d = new Date(), m = d.getMonth(), day = d.getDate();
+  const season = (m === 11 && day >= 15) || (m === 0 && day <= 14);
+  const today = (m === 11 && day === 31) || (m === 0 && day === 1) ? ["salute"]
+    : m === 0 && day === 6 ? ["badnji"] : m === 0 && day === 7 ? ["bozic"] : [];
+  const parts = q === "0" ? [] : q && q !== "1" ? q.split(",") : q === "1" || season ? ["badnjak", "sparks", "snow", ...today] : [];
+  if (parts.length) document.documentElement.classList.add("winter", ...parts.map(p => "w-" + p));
+})();
+/*/winter-head*/</script>
 </head>
 <body>
 <!-- курс, погода, воздух — тонкой полоской над шапкой: уезжает при прокрутке и не теснит кнопки -->
@@ -1915,6 +2012,61 @@ const TRANSLATION_GAP = (() => {
   return done === 0 ? "none" : done < items.length * 0.9 ? "partial" : null;
 })();
 
+/*winter*/
+// праздничный скин: искры от бадняка и снежинки в шапке (классы ставит winter-head в начале страницы). Места,
+// длительности и задержки — случайные. То же stories_live.py вставляет на страницы тем и архива
+(() => {
+  const on = part => document.documentElement.classList.contains("w-" + part);
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const box = (cls, n, style) => {
+    const el = document.createElement(cls === "sparks" ? "span" : "div");
+    el.className = cls; el.ariaHidden = "true";
+    for (let i = 0; i < n; i++) { const x = document.createElement("i"); x.style.cssText = style(); el.append(x); }
+    return el;
+  };
+  const brand = document.querySelector(".brand h1, .brand .name"), header = document.querySelector("header");
+  if (brand && on("badnjak") && on("sparks")) {
+    const fire = on("badnji") ? .65 : 1;  // Бадњи дан: искр вдвое больше и летят чаще
+    brand.append(box("sparks", on("badnji") ? 18 : 9, () => {
+      const t = rnd(.35, 1);  // где на ветке: от банта (8,25) до кончика (37,4) в рисунке 40×30
+      return `--x:${(8 + 29 * t) / 40 * 100}%;--y:${(25 - 21 * t) / 30 * 100}%;--s:${rnd(3, 5) / fire ** .5}px;--dx:${rnd(-14, 16)}px;` +
+        `--d:${rnd(2.6, 4.5) * fire}s;--delay:${rnd(0, 4.5) * fire}s`;
+    }));
+  }
+  if (header && on("snow")) {
+    header.prepend(box("flurry", innerWidth < 640 ? 10 : 22, () =>
+      `--x:${rnd(0, 100)}%;--s:${rnd(9, 16)}px;--o:${rnd(.55, .9)};--dx:${rnd(-30, 30)}px;--d:${rnd(9, 16)}s;--delay:${-rnd(0, 16)}s`));
+  }
+  // салют: каждые 1–2.5 с залп в случайном месте шапки — ракета снизу и 22 искры одного цвета с белыми и золотыми;
+  // в скрытой вкладке не запускаем, отгоревший залп убираем
+  if (header && on("salute") && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const sky = document.createElement("div");
+    sky.className = "salute"; sky.ariaHidden = "true";
+    header.prepend(sky);
+    const dark = matchMedia("(prefers-color-scheme: dark)");
+    const colors = ["#e0464c", "#3b7ddd", "#f2b33d", "#2fa36b", "#c45adf", "#ff8a3d"];
+    const launch = () => {
+      if (!document.hidden) {
+        const h = header.offsetHeight, x = rnd(6, 94), y = rnd(.15, .5) * h, c = colors[Math.floor(rnd(0, colors.length))];
+        const extra = dark.matches ? "#ffffff" : "#f2b33d", n = 22, r = rnd(30, 52);
+        const els = [];
+        const rocket = document.createElement("b");
+        rocket.style.cssText = `--x:${x}%;--y:${y}px;--c:${c};--rise:${h - y}px`;
+        els.push(rocket);
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * 2 * Math.PI + rnd(-.15, .15), k = r * rnd(.75, 1.1), p = document.createElement("i");
+          p.style.cssText = `--x:${x}%;--y:${y}px;--c:${i % 3 ? c : extra};--tx:${Math.cos(a) * k}px;--ty:${Math.sin(a) * k}px;--d:${rnd(1.1, 1.6)}s`;
+          els.push(p);
+        }
+        sky.append(...els);
+        setTimeout(() => els.forEach(el => el.remove()), 2400);
+      }
+      setTimeout(launch, rnd(1000, 2500));
+    };
+    launch();
+  }
+})();
+/*/winter*/
 render();
 </script>
 <script data-goatcounter="https://vestomat.goatcounter.com/count" async src="https://gc.zgo.at/count.v5.js"
