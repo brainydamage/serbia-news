@@ -542,7 +542,9 @@ footer a { color: var(--text); }
 .w-bozic :is(:lang(ru), :lang(sr-Cyrl)) .updated::after { content: "Христос се роди!"; }
 @media (max-width: 640px) {
   .w-badnjak .brand :is(h1, .name)::before, .sparks { left: 11px; top: -13px; width: 34px; height: 26px; }
-  .w-snow header, .w-salute header { position: relative; z-index: 5; }
+  /* top: 0 — у шапки top: var(--safe-top) для липкого режима; с relative он сдвигал её вниз на высоту строки
+     состояния iPhone, и она накрывала фильтры */
+  .w-snow header, .w-salute header { position: relative; top: 0; z-index: 5; }
 }
 @media (prefers-reduced-motion: reduce) { .sparks i, .flurry, .salute { display: none; } .sparks::before { animation: none; opacity: .6; } }
 /*/winter-css*/
