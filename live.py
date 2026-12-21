@@ -548,19 +548,33 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
 
 def rejected_list(state: dict, live: dict, now: str, tz) -> None:
     """Раз в день, первой сборкой после REJECTED_AT по Белграду, — что модель сочла несрочным с прошлого списка, с
-    кнопкой «надо было» у каждой темы. Одна тема — одна строка, последняя причина."""
+    кнопкой «надо было» у каждой темы. Одна тема — одна строка: последнее решение Opus, его время и причина. Отсевы
+    фильтра (REPEAT) только считаем: 21.12 «повтор (Haiku)» закрыл в списке причины Opus, и кнопка отдала бы его модели
+    как прецедент. Была молния о теме — пишем когда, чтобы тема не выглядела пропущенной."""
     local = datetime.fromisoformat(now).astimezone(tz)
     day = local.date().isoformat()
     if local.hour < REJECTED_AT or live.get("rejected_sent", "") >= day:
         return
     since = live.get("rejected_at", "")
-    last = {}
+    hhmm = lambda iso: datetime.fromisoformat(iso).astimezone(tz).strftime("%H:%M")
+    last, filtered, repeats = {}, {}, {}
     for r in live["rejected"]:
-        if r["t"] > since:
+        if r["t"] > since and r["reason"].startswith(REPEAT):
+            filtered[r["sid"]] = r
+            repeats[r["sid"]] = repeats.get(r["sid"], 0) + 1
+        elif r["t"] > since:
             last[r["sid"]] = r
-    items = sorted(last.values(), key=lambda r: r["t"])[-REJECTED_MAX:]
+    # решал один фильтр (молния, а после неё одни отсевы) — показываем его причину: иначе его ошибку не увидеть
+    items = sorted((filtered | last).values(), key=lambda r: r["t"])[-REJECTED_MAX:]
+
+    def reason(r: dict) -> str:
+        sent = [hhmm(p["t"]) for p in live["posts"] if p["sid"] == r["sid"] and p.get("sent") and p["t"] > since]
+        notes = ([f"молния была в {', '.join(sent)}"] if sent else []) + (
+            [f"повторов отсеяно: {repeats[r['sid']]}"] if repeats.get(r["sid"]) else [])
+        return r["reason"] + (f" ({'; '.join(notes)})" if notes else "")
+
     rows = [{"id": f'{r["sid"]}-{datetime.fromisoformat(r["t"]).astimezone(timezone.utc):%m%d%H%M}', "name": r["name"],
-             "reason": r["reason"], "time": datetime.fromisoformat(r["t"]).astimezone(tz).strftime("%H:%M")}
+             "reason": reason(r), "time": hhmm(r["t"])}
             for r in items]
     reply = translate.reports_api({"rejected": rows, "day": day}, "live")
     if reply and reply.get("ok"):
