@@ -476,7 +476,7 @@ def spender(state: dict, day: str):
         return today.get("usd", 0.0) - today.get("rebuild", 0.0)
 
     def allowed(step: str) -> bool:
-        if spend.rebuilding:
+        if spend.rebuilding or step in spend.finishing:
             return True
         if step != "раскладка" and total_now() >= SPEND_DAY:
             return False
@@ -504,7 +504,19 @@ def spender(state: dict, day: str):
             tell("день", f"⛔ Расход за день ${total_now():.2f} — выше потолка ${SPEND_DAY:.2f}. До полуночи остановлено "
                          "всё, кроме раскладки: склейка, аудит, сводка, срочное, эпизоды, итоги.")
 
-    spend.allowed, spend.rebuilding = allowed, False
+    def left(step: str) -> float:
+        """Сколько шагу ещё можно потратить сегодня: до его порога (мелкий шаг) и до потолка дня."""
+        if spend.rebuilding:
+            return float("inf")
+        room = SPEND_DAY - total_now()
+        if step in SPEND_SMALL:
+            used = spent.get(day, {}).get("steps", {}).get(step, {}).get("usd", 0.0)
+            room = min(room, spend_limit(state, day, step)[0] - used)
+        return room
+
+    # finishing — шаги, которые доводят начатое до конца: предохранитель их не обрывает (эпизоды заново: оборванная
+    # пересборка не сохраняется, и деньги за неё пропали бы зря). Начинают такое, только если влезает в left
+    spend.allowed, spend.rebuilding, spend.left, spend.finishing = allowed, False, left, set()
     return spend
 
 
@@ -521,7 +533,7 @@ def ask_with_spending(client, spend):
         spend(step, usage)
         return answer, usage
 
-    ask.allowed = spend.allowed
+    ask.allowed, ask.spend = spend.allowed, spend
     return ask
 
 
@@ -1802,6 +1814,9 @@ EPISODE_CHUNK = 150  # сколько новостей относить к эп�
 EPISODE_WORKERS = 6  # запросов одновременно при сборке эпизодов заново
 EPISODE_NEW = (15, 0.03)  # эпизоды заново, когда «ни к одному» набралось столько новостей или такая доля темы
 EPISODE_EFFORT = "medium"
+# сколько стоит один запрос эпизодов — для прикидки пересборки (21.12: 65 запросов пересборки Барича — $0.285, по $0.0044;
+# с запасом). Не влезает пересборка в остаток дня — откладываем, а новые новости относим к прежним эпизодам
+EPISODE_CALL_USD = 0.005
 EPISODE_OTHER = {"ru": "Другое", "sr": "Ostalo"}
 EPISODE_PROMPT = """Ты делишь большую тему агрегатора новостей о Сербии на эпизоды для читателя.
 Вход — JSON: theme — название темы; count — сколько в ней новостей; news — выборка её заголовков и пересказов по-русски с датами, по порядку времени: часть — равномерно за всё время темы, часть — за последние два дня.
@@ -2435,15 +2450,31 @@ def name_episodes(state: dict, vectors: dict, ask, sids: list[str]) -> int:
         none = set(stored.get("none", [])) if stored else set()
         # «ни к одному» считаем только с прошлой сборки эпизодов: сразу после неё их бывает 4% (104 в теме выборов),
         # и порог заставлял бы делить заново каждую сборку
-        if (not stored or "about" not in stored["eps"][0] or len(urls) >= stored["size"] * EPISODES_REDO
+        fresh = not stored or "about" not in stored["eps"][0]
+        if (fresh or len(urls) >= stored["size"] * EPISODES_REDO
                 or len(none) - stored.get("none_at", len(none)) >= max(EPISODE_NEW[0], EPISODE_NEW[1] * len(urls))):
-            eps = plan_episodes(state, sid, ask)
-            got = assign_episodes(state, sid, eps, urls, ask, EPISODE_WORKERS)
-            store[sid] = {"size": len(urls), "eps": [{**ep, "ns": sorted(n for n, e in got.items() if e == ep["id"])} for ep in eps],
-                          "none": sorted(n for n, e in got.items() if e == "new")}
-            store[sid]["none_at"] = len(store[sid]["none"])
-            redone += 1
-            continue
+            # пересборка — разовый расход на весь размер темы: начинаем, только если она влезает в остаток дня,
+            # и тогда доводим до конца, предохранитель её не обрывает (spend.finishing)
+            cost = (-(-len(urls) // EPISODE_CHUNK) + 1) * EPISODE_CALL_USD
+            spend = getattr(ask, "spend", None)
+            room = spend.left("эпизоды") if spend else float("inf")
+            if cost <= room:
+                if spend:
+                    spend.finishing.add("эпизоды")
+                try:
+                    eps = plan_episodes(state, sid, ask)
+                    got = assign_episodes(state, sid, eps, urls, ask, EPISODE_WORKERS)
+                finally:
+                    if spend:
+                        spend.finishing.discard("эпизоды")
+                store[sid] = {"size": len(urls), "eps": [{**ep, "ns": sorted(n for n, e in got.items() if e == ep["id"])} for ep in eps],
+                              "none": sorted(n for n, e in got.items() if e == "new")}
+                store[sid]["none_at"] = len(store[sid]["none"])
+                redone += 1
+                continue
+            print(f"Сюжеты: эпизоды {sid} заново отложены — ≈${cost:.2f}, а до порога осталось ${max(room, 0):.2f}", file=sys.stderr)
+            if fresh:  # относить новые новости не к чему
+                continue
         placed = {n for ep in stored["eps"] for n in ep["ns"]} | none
         late = [u for u in urls if state["items"][u]["n"] not in placed][-EPISODE_CHUNK:]
         if not late:
