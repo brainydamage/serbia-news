@@ -490,11 +490,9 @@ def spender(state: dict, day: str):
         if budget.spent("перевод") >= budget.LIMITS["перевод"]:  # перевод идёт до тем и сам сообщить не может
             tell(f"перевод {budget.today()}", f"⚠️ Расход: перевод за сутки ${budget.spent('перевод'):.2f} — вдвое выше обычного. Похоже на сбой. "
                                               "До полуночи по UTC новые новости выходят без перевода, темы работают.")
-        if now >= budget.ceiling(""):
-            tell(f"потолок {budget.today()}", f"⛔ Расход за сутки ${now:.2f} — потолок. До полуночи по UTC идут только перевод и раскладка, "
-                                              f"и то до ${budget.HARD:.2f}. Темы: {steps}")
-        elif now >= budget.WARN:
-            tell(f"бюджет {budget.today()}", f"💸 Расход за сутки ${now:.2f} — дороже обычного. Ничего не отключено. Темы: {steps}")
+        if now >= budget.ceiling(""):  # о второстепенном (budget.EXTRAS) не пишем: ждёт до полуночи, делать ничего не надо
+            tell(f"потолок {budget.today()}", f"⛔ Расход за сутки ${now:.2f} — потолок ${budget.HARD:.2f}. До полуночи по UTC перевод, темы и "
+                                              f"срочное ждут. Похоже на сбой. Темы: {steps}")
 
     def left(step: str) -> float:
         """Сколько шагу ещё можно потратить сегодня: до его предела и до потолка дня."""
@@ -936,7 +934,12 @@ def run(archive: dict, sections: dict) -> None:
     if audit is not None:
         a = state["audits"][audit_day]
         print(f"Сюжеты: проверка дня — {a['flagged']} из {a['news']} новостей не на месте, ≈ ${a['usd']:.2f}", file=sys.stderr)
-        messages = stories_audit.report(state, audit_day, audit)
+        for f in audit["found"]:
+            if "done" in f:
+                print(f"  исправлено: {f['kind']} «{f.get('old') or state.get('names', {}).get(f['story'], f['story'])}» → "
+                      f"{f.get('name') or f.get('into') or state.get('names', {}).get(f['done']['to'], f['done']['to'])}: {f['why']}"[:300],
+                      file=sys.stderr)
+        messages = stories_audit.report(audit)
         for k in range(0, len(messages), stories_audit.MESSAGES):  # приёмник берёт не больше MESSAGES за раз
             translate.reports_api({"results": messages[k:k + stories_audit.MESSAGES]}, "stories")
     today = state["spent"].get(day, {})

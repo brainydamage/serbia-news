@@ -4,13 +4,11 @@
 (stories.hot); их горячесть отмечает каждая сборка (note_top). Модель (AUDIT_MODEL) читает новости, пришедшие в тему
 с прошлой проверки (state["audit_seen"] — когда тему проверили), и отмечает те, что совсем не про её ситуацию.
 Большие темы (PARTS_MIN_NEWS) она ещё и разбирает по составу: какие влитые в них части про другую ситуацию.
-С 08.12 каждую находку перепроверяет отдельный запрос (verify: повод новости и его связь с темой), в отчёт идут только
-подтверждённые; где новости на месте, а название темы их не покрывает, — предложение названия (кнопка «Назвать»).
+С 08.12 каждую находку перепроверяет отдельный запрос (verify: повод новости и его связь с темой); где новости на месте,
+а название темы их не покрывает, — тема получает название пошире.
 С 22.11 проверка сама исправляет: каждую находку Haiku сначала относит к подходящей теме (place) или в свою, и уверенные,
-с которыми Haiku согласен, применяются сразу (_fix); кнопка «Вернуть» в отчёте отменяет исправление (_undo).
-Отчёт — в Telegram через приёмник жалоб (path="stories", как итоги команд): доля ошибок, откуда они пришли
-(раскладка, склейка, перепроверка…), что исправлено, кнопки для остального; ничего не нашлось — отчёта нет. Раз в
-неделю — сводка без кнопок: сколько прочитано и чужого, что исправлено, откуда ошибки, и закономерности по ошибкам недели
+с которыми Haiku согласен, применяются сразу (_fix). Остальное не трогает и никого не спрашивает: с 22.12 отчёта с
+кнопками нет (report). Раз в неделю — сводка: сколько прочитано и чужого, что исправлено, откуда ошибки, и закономерности
 (state["audit_errors"]). Итоги проверки — в state["audits"][день T час]; находки — в state["audit_found"][день],
 с номерами подряд за день: кнопка отчёта («fix:день:находка», worker) знает только день. Уже отмеченные новости — в state["audited_news"].
 До 18.11 проверка была раз в сутки и читала каждый изменившийся сюжет целиком (Opus, $0.3–0.65 за вечер).
@@ -32,8 +30,6 @@ AUDIT_BATCH = 200  # новостей в одном запросе: большо
 AUDIT_DAYS = 14  # сколько дней итогов хранить — для сравнения с прошлой проверкой
 MESSAGE = 1000  # приёмник жалоб режет сообщение до 1000 знаков
 MESSAGES = 20  # и берёт не больше 20 за раз: отчёт длиннее уходит несколькими порциями
-REPORT_MAX = 40  # больше сообщений за одну проверку не шлём
-PLOT_URL = "https://vestomat.rs/plot/"  # страница темы (stories_live), #n<номер> — новость на ней
 ADVICE_AT = (6, "17")  # советы по правилам — раз в неделю: воскресенье (weekday), проверка в 17 — по ошибкам за 7 дней
 ADVICE_PER_FINDING = 5  # сколько новостей находки идёт в советы
 
@@ -55,7 +51,7 @@ AUDIT_PROMPT = f"""Ты проверяешь темы агрегатора но�
 PARTS_MIN_NEWS = 60  # тема с таким числом новостей — большая
 PARTS_MIN = 3  # и хотя бы с таким числом частей
 PARTS_SHOWN = 150  # частей в запросе — самые большие
-AUTO_SHARE = 0.4  # сама выносит не больше этой доли новостей темы: больше — пусть посмотрит редактор
+AUTO_SHARE = 0.4  # сама выносит не больше этой доли новостей темы: больше — не трогает
 
 PARTS_PROMPT = f"""Ты проверяешь состав больших тем агрегатора новостей о Сербии. {stories.RULES}
 
@@ -486,14 +482,16 @@ def finish(state: dict, sent: dict, answers: dict[int, dict], usd: float, ask, v
                 "path": _path(items[by_n[n]])[1]} for f in real for n in f["news"][:ADVICE_PER_FINDING] if n in by_n]
     week = (datetime.fromisoformat(day) - timedelta(days=7)).date().isoformat()
     state["audit_errors"] = [e for e in errors if e["d"] > week]
-    if real and vectors:
-        usd += place(state, real, vectors, ask)
+    if vectors and (sure := [f for f in real if f["sure"]]):  # остальные не исправляем — и место им не ищем
+        usd += place(state, sure, vectors, ask)
     fixed = 0
     for f in real:
         share = len(f["news"]) / max(len(state["stories"].get(f["story"], {}).get("urls", [])), 1)
         if f["sure"] and not f.get("stay") and share <= AUTO_SHARE:
             _fix(state, f, now, vectors)
             fixed += len(f["done"]["moves"])
+    for f in names:
+        _fix(state, f, now, vectors, pin=False)
     dups = _dups(state, sent, answers, day)
     for f in dups:
         if f["sure"]:
@@ -774,9 +772,10 @@ def _remedy(state: dict, finding: dict) -> tuple[str, str]:
     return "move", ""
 
 
-def _fix(state: dict, f: dict, now: str, vectors: dict | None = None) -> str:
+def _fix(state: dict, f: dict, now: str, vectors: dict | None = None, pin: bool = True) -> str:
     """Убрать находку: новости, всё ещё лежащие в её теме, и их копии — туда, куда велит _remedy. Что сделано —
-    в f["done"] (откуда каждая новость ушла и какие запреты склейки добавлены): по нему _undo вернёт как было."""
+    в f["done"] (откуда каждая новость ушла и какие запреты склейки добавлены): по нему _undo вернёт как было.
+    pin — закрепить название (кнопка); сама проверка не закрепляет: тема разовьётся — модель назовёт её заново."""
     items, vectors = state["items"], vectors or {}
     by_n = {it["n"]: u for u, it in items.items() if it.get("story")}
     source = f["story"]
@@ -792,7 +791,7 @@ def _fix(state: dict, f: dict, now: str, vectors: dict | None = None) -> str:
         state["merge_again"] = sorted(set(state.get("merge_again", [])) | {source})
         f["done"] = {"t": now, "how": "dup", "to": source, "moves": [], "apart": []}
         return f"{label}{gone} ({size} новостей) влит в {source}"
-    if f.get("kind") == "name":  # название — как rename с названием: закреплено, модель его не меняет
+    if f.get("kind") == "name":  # название — как rename с названием
         if source not in state["stories"]:
             return f"{label}темы {source} уже нет"
         f["done"] = {"t": now, "how": "name", "to": source, "moves": [], "apart": [],
@@ -800,10 +799,11 @@ def _fix(state: dict, f: dict, now: str, vectors: dict | None = None) -> str:
         if not stories.is_big(state, source):
             state.get("cards", {}).pop(source, None)
         state.setdefault("names", {})[source] = f["name"]
-        state.setdefault("pinned", {})[source] = f["name"]
+        if pin:
+            state.setdefault("pinned", {})[source] = f["name"]
         state.setdefault("named_t", {})[source] = now
         state.setdefault("named_at", {})[source] = len(state["stories"][source]["urls"])
-        return f"{label}{source} назван «{f['name']}» и закреплён"
+        return f"{label}{source} назван «{f['name']}»" + (" и закреплён" if pin else "")
     urls = [by_n[n] for n in f["news"] if n in by_n and items[by_n[n]]["story"] == source]
     if not urls:
         return f"{label}уже не в {source}"
@@ -899,100 +899,15 @@ def apply_fix(state: dict, day: str, which, now: str, vectors: dict | None = Non
     return (f"находки {day[8:10]}.{day[5:7]}: " if which == "sure" else "") + "; ".join(done)
 
 
-def report(state: dict, slot: str, result: dict) -> list[dict]:
-    """Сообщения в Telegram ({"text", "buttons"}), коротко: итог одной строкой, исправленное (кнопка «Вернуть»),
-    сомнительное (кнопка «Убрать», можно не трогать) — по строке на находку; раз в неделю — советы по правилам.
-    Ничего не нашлось и советов нет — ничего не шлём. Кнопка шлёт боту fix:<день>:<номер находки>."""
-    a, day = state["audits"][slot], slot[:10]
-    by_n = {it["n"]: it for it in state["items"].values() if it.get("n") is not None}
-    found = [f for f in result["found"] if all(n in by_n for n in f["news"])]  # новости могли забыться до отчёта
-    # отклонённые перепроверкой и те, где раскладчик за то, что на месте (две модели разошлись), — не показываем:
-    # 08.12 из 8 таких ни одна не была ошибкой. Они — в итогах (state["audits"]) и в недельной сводке
-    names = [f for f in found if f.get("kind") == "name" and "done" not in f]
-    dups = [f for f in found if f.get("kind") == "dup"]
-    found = [f for f in found if f.get("kind") not in ("name", "dup") and f.get("confirmed", True) and not f.get("stay")]
-    messages = []
-    if found or names or dups:
-        before = [v for d, v in sorted(state["audits"].items()) if d < slot and "suspected" in v]
-        share = a["flagged"] / max(a["news"], 1) * 100
-        head = (f"Проверка тем {day[8:10]}.{day[5:7]}, {slot[11:13]}:00 · ≈ ${a['usd']:.2f}\n"
-                f"Прочитала {a['news']} новых новостей в {a['checked']} темах"
-                + (f", разобрала состав больших ({a['big']})" if a.get("big") else "")
-                + f". Заподозрила {a['suspected']}, после перепроверки чужих {a['flagged']} ({share:.1f}%"
-                + (f", в прошлый раз {before[-1]['flagged'] / max(before[-1]['news'], 1) * 100:.1f}%" if before else "") + ").")
-        done = [f for f in found if "done" in f]
-        left = [f for f in found if "done" not in f]
-        lines, k = [], 0  # (строка, кнопка или None, ссылка — отдельной строкой под ней)
-        if done:
-            lines.append(("\nИсправила сама — ошиблась, нажми «Вернуть»:", None, ""))
-            for f in done:
-                k += 1
-                to = f["done"]["to"]
-                where = f"«{_name(state, to)}»" if f["done"]["how"] == "to" else "отдельная тема"
-                lines.append((f"{k}. «{_name(state, f['story'])}» → {where}: {_short(f, by_n)} — {f['why']}",
-                               {"text": f"Вернуть {k}", "data": f"fix:{day}:{f['id']}"}, _link(state, f, by_n)))
-        if left:
-            lines.append(("\nНе уверена, оставила — можно не трогать:", None, ""))
-            for f in left:
-                k += 1
-                lines.append((f"{k}. «{_name(state, f['story'])}»: {_short(f, by_n)} — {f['why']}",
-                               {"text": f"Убрать {k}", "data": f"fix:{day}:{f['id']}"}, _link(state, f, by_n)))
-        if [f for f in dups if "done" in f]:
-            lines.append(("\nСклеила дубли в топе — ошиблась, нажми «Вернуть»:", None, ""))
-            for f in dups:
-                if "done" in f:
-                    k += 1
-                    lines.append((f"{k}. «{f['old']}» → «{f['into']}» — {f['why']}",
-                                   {"text": f"Вернуть {k}", "data": f"fix:{day}:{f['id']}"}, _link(state, f, by_n)))
-        if [f for f in dups if "done" not in f]:
-            lines.append(("\nПохоже на дубли, но обе темы большие — склеить?", None, ""))
-            for f in dups:
-                if "done" not in f:
-                    k += 1
-                    lines.append((f"{k}. «{f['old']}» и «{f['into']}» — {f['why']}",
-                                   {"text": f"Склеить {k}", "data": f"fix:{day}:{f['id']}"}, _link(state, f, by_n)))
-        if names:
-            lines.append(("\nНазвание уже темы — новости на месте, а название их не покрывает:", None, ""))
-            for f in names:
-                k += 1
-                lines.append((f"{k}. «{f['old']}» → «{f['name']}»",
-                               {"text": f"Назвать {k}", "data": f"fix:{day}:{f['id']}"}, _link(state, f, by_n)))
-        cur, buttons = head, []
-        for line, button, link in lines:
-            line = line[:MESSAGE // 2] + (f"\n   {link}" if link else "")  # обрезаем находку, ссылку — нет
-            if len(cur) + len(line) + 1 > MESSAGE:
-                messages.append({"text": cur, "buttons": _rows(buttons)})
-                cur, buttons = line.lstrip("\n"), []
-            else:
-                cur += "\n" + line
-            if button:
-                buttons.append(button)
-        messages.append({"text": cur, "buttons": _rows(buttons)})
-    if result.get("week"):  # раз в неделю — сводка для сведения, без кнопок
-        messages += [{"text": m} for m in _split(_week_text(result["week"], result["advice"]))]
-    if len(messages) > REPORT_MAX:
-        cut = len(messages) - REPORT_MAX + 1
-        messages = messages[:REPORT_MAX - 1] + [{"text": f"…и ещё {cut} сообщений: больше {REPORT_MAX} за проверку не шлём."}]
-    return messages
+def report(result: dict) -> list[dict]:
+    """Сообщения в Telegram: только недельная сводка, для сведения. До 22.12 отчёт с кнопками шёл после каждой проверки;
+    пользователь: «не хочу больше управлять в ручном режиме, пусть сам исправляет, что ему кажется ок, а что нет — не
+    надо». Что исправлено, видно в логе сборки и в state["audit_found"]; кнопки прежних отчётов работают (apply_fix)."""
+    return [{"text": m} for m in _split(_week_text(result["week"], result["advice"]))] if result.get("week") else []
 
 
 def _name(state: dict, sid: str) -> str:
     return state.get("names", {}).get(sid) or sid
-
-
-def _short(f: dict, by_n: dict) -> str:
-    """Новости находки коротко: до трёх — номерами, больше — первые три и сколько ещё."""
-    shown = ", ".join(f"№{n}" for n in f["news"][:3])
-    return shown if len(f["news"]) <= 3 else f"{shown} и ещё {len(f['news']) - 3}"
-
-
-def _link(state: dict, f: dict, by_n: dict) -> str:
-    """Ссылка на первую новость находки — на странице темы, где она лежит сейчас (исправленная уже переехала).
-    У темы из одного издания страницы нет — тогда без ссылки."""
-    sid = by_n[f["news"][0]]["story"] if f["news"] else f["story"]  # у находки-названия новостей нет — страница темы
-    if sid not in state["stories"] or not stories.visible(state, sid):
-        return ""
-    return f"{PLOT_URL}{sid}/" + (f"#n{f['news'][0]}" if f["news"] else "")
 
 
 def _week_text(w: dict, advice: list[dict]) -> str:
@@ -1005,10 +920,9 @@ def _week_text(w: dict, advice: list[dict]) -> str:
              + (f" (неделей раньше {w['prev']:.1f}%)" if w["prev"] is not None else "") + "."]
     if w["parts"]:
         lines.append(f"В больших темах чужих частей {w['parts']} ({w['parts_news']} новостей).")
-    lines.append(f"Исправлено само {w['fixed']}, вернули кнопкой {w['undone']}, убрали кнопкой {w['by_hand']}; "
-                 f"раскладчик был против — {w['stay']}.")
+    lines.append(f"Исправлено само: {w['fixed']}.")
     if w["names"]:
-        lines.append(f"Предложено названий: {w['names']}.")
+        lines.append(f"Уточнено названий: {w['names']}.")
     if w["dups"]:
         lines.append(f"Дублей в топе: {w['dups']}, склеено само {w['dups_merged']}.")
     if w["came"]:
@@ -1020,10 +934,6 @@ def _week_text(w: dict, advice: list[dict]) -> str:
         lines.append("\nЧто повторяется:")
         lines += [f"• {tip['pattern']} → {tip['change']}" for tip in advice]
     return "\n".join(lines)
-
-
-def _rows(buttons: list[dict]) -> list[list[dict]]:  # по три в ряд
-    return [buttons[k:k + 3] for k in range(0, len(buttons), 3)]
 
 
 def _split(text: str) -> list[str]:

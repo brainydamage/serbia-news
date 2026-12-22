@@ -18,8 +18,8 @@
 
 Отправляет worker/ (POST /live): в канал LIVE_CHAT_ID, а пока он не задан — черновиком в чат жалоб. Под каждым
 черновиком (а когда пишем в канал — под его копией в чате жалоб) кнопки «✓ срочно» / «✗ могло подождать»; ответ на
-пост одной фразой — почему. Раз в день, первой сборкой после REJECTED_AT, — список тем, которые модель сочла
-несрочными, с кнопкой «надо было» у каждой: так видны пропуски. Отметки копит worker (GET /live), и каждый запрос к
+пост одной фразой — почему. Отмечать необязательно; список несрочного за день с 22.12 не приходит:
+пользователь не хочет управлять вручную. Отметки копит worker (GET /live), и каждый запрос к
 модели получает последние FEEDBACK из них как прецеденты редактора.
 
 Опровержения (17.12, после молнии о «пожаре на заводе Крушик», который оказался замыканием на городской подстанции у
@@ -61,8 +61,6 @@ RECENT = timedelta(hours=36)  # посты канала за столько ви
 FRESH = timedelta(hours=3)  # новость, опубликованная раньше, в вспышку не идёт: кэш пропал — сборка видит всё разом
 PER_DAY = 3  # urgent; exceptional — сверх
 NIGHT = (23, 7)  # с 23:00 до 7:00 по Белграду — только исключительное
-REJECTED_AT = 20  # список несрочного за день — первой сборкой после 20:00 по Белграду, вместе с Daily
-REJECTED_MAX = 12
 STALE = timedelta(minutes=45)  # пост, который не дошёл до Telegram за столько, не шлём: молния опоздала
 KEEP = timedelta(days=7)
 SHOWN = 5  # сколько новостей каждой стороны за WINDOW видит модель: самые типичные, по одной на издание
@@ -168,7 +166,7 @@ PROMPT = """Ты дежурный редактор Telegram-канала сро�
 - picks — 2–3 новости из hour для ссылок: {side, pick}, по возможности разных сторон, самые информативные; не видео и не «онлайн»-ленты.
 Если два кандидата — про одно событие, срочным отметь только один."""
 # 14–21.12 Opus спросили ≈410 раз, и 400 ответов были «no» — $0.7–1.3 в день. С 22.12 сначала Haiku по тем же правилам: точно не
-# срочное дважды подряд — к Opus не идёт. Отсеянное видно в вечернем списке с кнопкой «надо было»: по ней видно, не режет ли лишнего
+# срочное дважды подряд — к Opus не идёт. Отсеянное — в логе сборки и в live["rejected"]
 GATE_PROMPT = """Ты помощник дежурного редактора Telegram-канала срочных новостей Сербии. Ты не решаешь, что публиковать, а отсеиваешь то, что точно не срочно: остальное решит редактор. Ниже — его инструкция: правила и описание входа.
 
 """ + PROMPT[:PROMPT.index("Для каждого кандидата верни:")] + """Твоя задача другая: тексты не пиши и уровень не ставь. Для каждого кандидата верни: id; maybe — может ли редактор по этим правилам счесть его urgent или exceptional; reason — почему, одной короткой фразой по-русски.
@@ -569,7 +567,7 @@ def send(post_: dict) -> bool:
 
 
 def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
-    live = state.setdefault("live", {"posts": [], "asked": {}, "rejected": [], "rejected_sent": ""})
+    live = state.setdefault("live", {"posts": [], "asked": {}, "rejected": []})
     t = datetime.fromisoformat(now)
     old = (t - KEEP).isoformat()
     live["posts"] = [p for p in live["posts"] if p["t"] > old]
@@ -579,7 +577,6 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
     for p in live["posts"]:
         if not p.get("sent") and p["t"] > (t - STALE).isoformat():
             send(p)
-    rejected_list(state, live, now, tz)
     try:
         refutes(state, live, now, tz, spend)
     except Exception as exc:  # noqa: BLE001 — без проверки опровержений срочное всё равно должно идти
@@ -635,42 +632,6 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
                    if not go and lately else "ночь" if not go else f"предел {PER_DAY} в день")
             live["rejected"].append({"t": now, "sid": sid, "name": name, "level": level, "reason": why})
     print(f"Live: {len(found)} со вспышкой ({'; '.join(verdicts)}), ≈ ${usage['usd']:.3f}"[:500], file=sys.stderr)
-
-
-def rejected_list(state: dict, live: dict, now: str, tz) -> None:
-    """Раз в день, первой сборкой после REJECTED_AT по Белграду, — что модель сочла несрочным с прошлого списка, с
-    кнопкой «надо было» у каждой темы. Одна тема — одна строка: последнее решение Opus, его время и причина. Отсевы
-    фильтра (REPEAT) только считаем: 21.12 «повтор (Haiku)» закрыл в списке причины Opus, и кнопка отдала бы его модели
-    как прецедент. Была молния о теме — пишем когда, чтобы тема не выглядела пропущенной."""
-    local = datetime.fromisoformat(now).astimezone(tz)
-    day = local.date().isoformat()
-    if local.hour < REJECTED_AT or live.get("rejected_sent", "") >= day:
-        return
-    since = live.get("rejected_at", "")
-    hhmm = lambda iso: datetime.fromisoformat(iso).astimezone(tz).strftime("%H:%M")
-    last, filtered, repeats = {}, {}, {}
-    for r in live["rejected"]:
-        if r["t"] > since and r["reason"].startswith(REPEAT):
-            filtered[r["sid"]] = r
-            repeats[r["sid"]] = repeats.get(r["sid"], 0) + 1
-        elif r["t"] > since:
-            last[r["sid"]] = r
-    # решал один фильтр (молния, а после неё одни отсевы) — показываем его причину: иначе его ошибку не увидеть
-    items = sorted((filtered | last).values(), key=lambda r: r["t"])[-REJECTED_MAX:]
-
-    def reason(r: dict) -> str:
-        sent = [hhmm(p["t"]) for p in live["posts"] if p["sid"] == r["sid"] and p.get("sent") and p["t"] > since]
-        notes = ([f"молния была в {', '.join(sent)}"] if sent else []) + (
-            [f"повторов отсеяно: {repeats[r['sid']]}"] if repeats.get(r["sid"]) else [])
-        return r["reason"] + (f" ({'; '.join(notes)})" if notes else "")
-
-    rows = [{"id": f'{r["sid"]}-{datetime.fromisoformat(r["t"]).astimezone(timezone.utc):%m%d%H%M}', "name": r["name"],
-             "reason": reason(r), "time": hhmm(r["t"])}
-            for r in items]
-    reply = translate.reports_api({"rejected": rows, "day": day}, "live")
-    if reply and reply.get("ok"):
-        live["rejected_sent"], live["rejected_at"] = day, now
-        print(f"Live: список несрочного за день — {len(rows)} тем", file=sys.stderr)
 
 
 def watched(state: dict, live: dict, now: str) -> list[tuple[dict, list[str]]]:
