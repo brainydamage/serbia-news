@@ -721,7 +721,7 @@ def attach_translations(sources: list[dict]) -> None:
         rejected = {}  # что отбраковала проверка: причина пойдёт подсказкой в повтор, а если не поможет — в Telegram
         print(f"\nПеревожу {len(missing)} новостей ({len(batches)} пачек)…", file=sys.stderr)
         if not budget.allowed("перевод"):
-            print(f"Перевод остановлен до полуночи по UTC: бюджет дня ${budget.HARD:.2f} израсходован", file=sys.stderr)
+            print(f"Перевод остановлен до полуночи по UTC: бюджет дня ${budget.hard():.2f} израсходован", file=sys.stderr)
 
         def run(batch, kind="new", strict=True):
             if not budget.allowed("перевод"):  # бюджет дня кончился: новости подождут перевода до полуночи по UTC

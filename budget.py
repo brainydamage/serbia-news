@@ -26,6 +26,7 @@ DAYS = 60  # сколько дней хранить
 # $2 минус запас: запросы, уже ушедшие параллельно, когда счётчик дошёл до порога (≈$0.05), и описания новостей по клику —
 # их пишет worker, сборка их расход не видит (не больше ESSENCE_USD_PER_DAY = $0.08)
 HARD = 1.90
+HARD_ON = {"2026-12-22": 2.00}  # разовый предел дня (UTC): днём 22.12 шло ещё по прежним ценам, пользователь разрешил
 # Основное — перевод, темы, срочное, сводка — работает весь день, до HARD: вместе это ≈$1.2–1.4. Дорогой день ужимает
 # второстепенное: после EXTRAS_MAX оно ждёт полуночи по UTC, и на сайте это не видно (новости без эпизода, дубль темы до утра).
 # До 22.12 вечером было наоборот: после $1.75 шли только перевод и раскладка, и срочное встало в 18:17. Пользователь:
@@ -46,6 +47,10 @@ _lock = threading.RLock()  # перевод и эпизоды спрашиваю
 
 def today() -> str:
     return datetime.now(timezone.utc).date().isoformat()
+
+
+def hard() -> float:
+    return HARD_ON.get(today(), HARD)
 
 
 def _load() -> dict:
@@ -115,8 +120,8 @@ def spent(step: str) -> float:
 def ceiling(step: str) -> float:
     """До какого расхода за день шагу можно спрашивать модель; пока сводки не было, деньги на неё отложены."""
     if step == DIGEST:
-        return HARD
-    return (EXTRAS_MAX if step in EXTRAS else HARD) - (0 if spent(DIGEST) else DIGEST_HOLD)
+        return hard()
+    return (EXTRAS_MAX if step in EXTRAS else hard()) - (0 if spent(DIGEST) else DIGEST_HOLD)
 
 
 def left(step: str) -> float:
@@ -132,4 +137,4 @@ def allowed(step: str, need: float = 0.0) -> bool:
 def report() -> None:
     day = _load()["days"].get(today(), {})
     steps = " · ".join(f"{k} ${v:.2f}" for k, v in sorted(day.get("steps", {}).items(), key=lambda kv: -kv[1]) if v >= 0.005)
-    print(f"Бюджет: за {today()} (UTC) ≈ ${total():.3f} из ${HARD:.2f}" + (f" ({steps})" if steps else ""), file=sys.stderr)
+    print(f"Бюджет: за {today()} (UTC) ≈ ${total():.3f} из ${hard():.2f}" + (f" ({steps})" if steps else ""), file=sys.stderr)
