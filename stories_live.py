@@ -490,7 +490,7 @@ def spender(state: dict, day: str):
         if budget.spent("перевод") >= budget.LIMITS["перевод"]:  # перевод идёт до тем и сам сообщить не может
             tell(f"перевод {budget.today()}", f"⚠️ Расход: перевод за сутки ${budget.spent('перевод'):.2f} — вдвое выше обычного. Похоже на сбой. "
                                               "До полуночи по UTC новые новости выходят без перевода, темы работают.")
-        if now >= budget.OTHERS:
+        if now >= budget.ceiling(""):
             tell(f"потолок {budget.today()}", f"⛔ Расход за сутки ${now:.2f} — потолок. До полуночи по UTC идут только перевод и раскладка, "
                                               f"и то до ${budget.HARD:.2f}. Темы: {steps}")
         elif now >= budget.WARN:

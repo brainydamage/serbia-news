@@ -384,7 +384,7 @@ def request(system: str, content: str, schema: dict, effort: str = EFFORT, model
 def answer_of(message, price: tuple[float, float]) -> tuple[dict, dict]:
     """Ответ модели: (ответ по схеме, {"in", "out", "write", "read", "usd"} — токены, из них записанные в кэш
     и прочитанные из кэша, и оценка в долларах по price — вход / выход за 1M токенов)."""
-    if message.stop_reason in ("max_tokens", "refusal"):
+    if message.stop_reason in ("max_tokens", "refusal", "schema_enforcement_failed"):  # последнее — Sonnet 5.6
         raise RuntimeError(f"stop_reason={message.stop_reason}")
     text = next(b.text for b in message.content if b.type == "text")
     used = translate.tokens(message.usage)
