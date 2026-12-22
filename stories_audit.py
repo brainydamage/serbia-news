@@ -22,9 +22,9 @@ from datetime import datetime, timedelta
 import stories
 
 AUDIT_HOURS = (17,)  # по Белграду, до вечерней сводки; до 22.12 — (11, 17, 23), $0.4–0.55 в день
-# в теме от AUDIT_TRUST новостей не перечитываем то, что положила раскладка: 14–21.12 из 12,4 тыс. таких новостей чужими
-# были 122 (1%), а из 938 пришедших склейкой — 408. Половина новостей проверки — раскладка в Бариче и выборах
-AUDIT_TRUST = 1000
+# что положила раскладка, не перечитываем: 14–21.12 из 12,4 тыс. таких новостей чужими были 122 (1%), а из 938 пришедших
+# склейкой — 408. Проверка читает новости склейки, копии и команды, состав больших тем и ищет дубли
+AUDIT_SKIP = {"раскладка"}
 AUDIT_MODEL, AUDIT_EFFORT = stories.SONNET, "medium"
 AUDIT_PRICE = stories.PRICES[stories.SONNET]  # вход / выход за 1M токенов, $
 AUDIT_KNOWN = 5  # сколько уже проверенных новостей темы модель видит для понимания, о чём она
@@ -319,7 +319,7 @@ def new_news(state: dict, sid: str, since: str) -> list[str]:
     since = since if isinstance(since, str) else ""
     urls = state["stories"][sid]["urls"]
     return [u for u in urls if arrived(state["items"][u], sid) > since
-            and (len(urls) < AUDIT_TRUST or _path(state["items"][u])[0] != "раскладка")]
+            and _path(state["items"][u])[0] not in AUDIT_SKIP]
 
 
 def theme_view(state: dict, sid: str, vectors: dict | None) -> dict:

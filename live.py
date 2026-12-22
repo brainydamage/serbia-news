@@ -165,6 +165,29 @@ PROMPT = """Ты дежурный редактор Telegram-канала сро�
 - text — молния: что произошло, одна-две фразы до 260 знаков, факты, которые подтверждают разные стороны, без оценок и без «срочно»/«внимание». Имена — как принято по-русски («Вучич», «Скупщина»), сербские названия изданий и партий — латиницей. Начинай с конкретного нового: что именно случилось и где. Не пересказывай вчерашнее, то, что уже есть в recent, и то, что было в before и related, — старое не подавай как новое. Отключение пиши так: что отключено, в каких районах (названия, а не «в нескольких районах»), с какого времени, когда обещают дать. Если в recent есть пост о похожем, текст должен сразу показать отличие (другой район, другая служба), чтобы не читался как повтор;
 - picks — 2–3 новости из hour для ссылок: {side, pick}, по возможности разных сторон, самые информативные; не видео и не «онлайн»-ленты.
 Если два кандидата — про одно событие, срочным отметь только один."""
+# 14–21.12 Opus спросили ≈410 раз, и 400 ответов были «no» — $0.7–1.3 в день. С 22.12 сначала Haiku по тем же правилам: точно не
+# срочное дважды подряд — к Opus не идёт. Отсеянное видно в вечернем списке с кнопкой «надо было»: по ней видно, не режет ли лишнего
+GATE_PROMPT = """Ты помощник дежурного редактора Telegram-канала срочных новостей Сербии. Ты не решаешь, что публиковать, а отсеиваешь то, что точно не срочно: остальное решит редактор. Ниже — его инструкция: правила и описание входа.
+
+""" + PROMPT[:PROMPT.index("Для каждого кандидата верни:")] + """Твоя задача другая: тексты не пиши и уровень не ставь. Для каждого кандидата верни: id; maybe — может ли редактор по этим правилам счесть его urgent или exceptional; reason — почему, одной короткой фразой по-русски.
+maybe: false — только если кандидат явно подпадает под «Не срочно»: заявления и перепалки без нового события, мировая политика, бытовая хроника, спорт и культура, анонсы, развитие давней ситуации без нового события.
+maybe: true — если за последние часы случилось само событие из списка «Срочно» (ЧП, отключение, задержание, решение власти, протест, банки, правила для иностранцев) или есть любое сомнение. «Если сомневаешься — не срочно» — правило для редактора, не для тебя: пропуск срочного хуже лишнего вопроса."""
+GATE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "candidates": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "maybe": {"type": "boolean"}, "reason": {"type": "string"}},
+                "required": ["id", "maybe", "reason"],
+                "additionalProperties": False,
+            },
+        }
+    },
+    "required": ["candidates"],
+    "additionalProperties": False,
+}
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -366,9 +389,8 @@ def request_of(state: dict, vectors: dict, found: list[tuple[str, list[str]]], l
                        "candidates": out}, ensure_ascii=False)
 
 
-def system_of(feedback: list[dict]) -> str:
-    """PROMPT и поправки редактора (editor) — одним системным промптом: он в кэше на час (stories.request). До 22.12 поправки
-    шли в каждом запросе заново, по полной цене, а меняются они раз в несколько дней."""
+def system_of(feedback: list[dict], prompt: str = PROMPT) -> str:
+    """Промпт и поправки редактора (editor) — одним системным промптом, чтобы они были в кэше вместе с ним."""
     editor = []
     for f in feedback[-FEEDBACK:]:
         verdict = {"ok": "верно, срочно", "no": "отправил зря — могло подождать до вечера",
@@ -380,7 +402,11 @@ def system_of(feedback: list[dict]) -> str:
         if verdict and f.get("text"):
             mine = f' (ты решил: {f["why"]})' if f.get("why") else ""  # пропуск — и почему модель сочла его несрочным
             editor.append(f'{verdict}: «{f["text"]}»{mine}' + (f' — редактор: {f["reason"]}' if f.get("reason") else ""))
-    return PROMPT + ("\n\neditor — " + json.dumps(editor, ensure_ascii=False) if editor else "")
+    return prompt + ("\n\neditor — " + json.dumps(editor, ensure_ascii=False) if editor else "")
+
+
+def gate_prompt(feedback: list[dict]) -> str:
+    return system_of(feedback, GATE_PROMPT)
 
 
 def decided(live: dict, sid: str, now: str) -> str:
@@ -415,9 +441,8 @@ def only_new(state: dict, vectors: dict, found: list[tuple[str, list[str]]], liv
     again = [(sid, urls, last) for sid, urls in found if (last := decided(live, sid, now))]
     if not again:
         return found
-    if not getattr(spend, "allowed", lambda _: True)("срочное повтор"):  # бюджет дня: к Opus — только темы, о которых не решали
-        print(f"Live: бюджет дня — повторный вопрос о {len(again)} темах отложен", file=sys.stderr)
-        return [(sid, urls) for sid, urls in found if sid not in {a[0] for a in again}]
+    if not getattr(spend, "allowed", lambda _: True)("срочное фильтр"):  # предел шага — сбой фильтра: решает Opus
+        return found
     old = set()
     # что Haiku счёл новым, спрашиваем второй раз: 19–21.12 он пропускал Барич к Opus через раз, и все ответы, кроме
     # одного, были «no». Настоящее новое событие должно пройти оба раза, а второй вопрос в 25 раз дешевле вопроса к Opus
@@ -426,6 +451,42 @@ def only_new(state: dict, vectors: dict, found: list[tuple[str, list[str]]], liv
         if rest and not vote_new(state, vectors, rest, live, now, tz, client, spend, old):
             break
     return [(sid, urls) for sid, urls in found if sid not in old]
+
+
+def gate(state: dict, vectors: dict, found: list[tuple[str, list[str]]], live: dict, now: str, tz, client, spend,
+         feedback: list[dict], rel: dict) -> list[tuple[str, list[str]]]:
+    """Вспышки для Opus: без тех, что Haiku по тем же правилам (gate_prompt) VOTES раза подряд счёл точно не срочными. Они —
+    в rejected с причиной Haiku и в asked, как после отказа Opus. Не ответил — решает Opus."""
+    if not found or not getattr(spend, "allowed", lambda _: True)("срочное фильтр"):
+        return found
+    sure, usd = {k: "" for k in range(len(found))}, 0.0  # номер темы → причина последнего «нет»
+    for vote in range(VOTES):
+        ask = sorted(sure)
+        if not ask:
+            break
+        try:
+            answer, usage = stories.ask_model(
+                client, gate_prompt(feedback), request_of(state, vectors, [found[k] for k in ask], live, now, tz, rel),
+                GATE_SCHEMA, "medium", NEW_MODEL)
+        except Exception as exc:  # noqa: BLE001
+            print(f"Live: отсев не ответил — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
+            return found
+        spend("срочное фильтр", usage)
+        usd += usage["usd"]
+        no = {}
+        for a in answer.get("candidates", []):
+            n = a.get("id", "")[1:]
+            if n.isdigit() and int(n) < len(ask) and a.get("maybe") is False:
+                no[ask[int(n)]] = a.get("reason", "")
+        sure = no
+    for k, reason in sure.items():
+        sid, urls = found[k]
+        live["asked"][sid] = now
+        live["rejected"].append({"t": now, "sid": sid, "name": name_of(state, sid, urls), "level": "no", "reason": reason,
+                                 "by": "haiku"})
+    print((f"Live: отсев — тем {len(found)}, к Opus {len(found) - len(sure)}"
+           + "".join(f"; {name_of(state, *found[k])[:50]} — {r}" for k, r in sure.items()) + f", ≈ ${usd:.4f}")[:600], file=sys.stderr)
+    return [f for k, f in enumerate(found) if k not in sure]
 
 
 def vote_new(state: dict, vectors: dict, again: list[tuple[str, list[str], str]], live: dict, now: str, tz, client,
@@ -537,8 +598,13 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
         return
     feedback = (translate.reports_api(None, "live") or {}).get("feedback", [])
     rel = related(state, vectors, found, now)
-    answer, usage = stories.ask_model(client, system_of(feedback), request_of(state, vectors, found, live, now, tz, rel),
-                                      SCHEMA, EFFORT, MODEL, PRICE)
+    found = gate(state, vectors, found, live, now, tz, client, spend, feedback, rel)
+    if not found:
+        return
+    request = stories.request(system_of(feedback), request_of(state, vectors, found, live, now, tz, rel), SCHEMA, EFFORT, MODEL)
+    # без кэша: после отсева Opus спрашивают несколько раз в день, а запись в кэш на час вдвое дороже обычного входа
+    request["system"] = [{"type": "text", "text": system_of(feedback)}]
+    answer, usage = stories.answer_of(client.messages.create(**request), PRICE)
     spend("срочное", usage)
     night = is_night(now, tz)
     verdicts = []

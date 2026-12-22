@@ -12,6 +12,7 @@ import re
 import sys
 import threading
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -750,6 +751,9 @@ def attach_translations(sources: list[dict]) -> None:
                 if not retry:
                     break
                 print(f"  повтор для {len(retry)} непереведённых, effort={RETRY_EFFORT}", file=sys.stderr, flush=True)
+                # почему: повтор — это 12% новостей и пятая часть цены перевода
+                why = Counter(rejected[key]["reason"].split(":")[0] if key in rejected else "нет ответа" for key, _ in retry)
+                print("  причины: " + ", ".join(f"{k} — {n}" for k, n in why.most_common()), file=sys.stderr, flush=True)
                 for batch in (retry[i:i + RETRY_BATCH] for i in range(0, len(retry), RETRY_BATCH)):
                     result = run(batch, "retry", strict=attempt < RETRIES - 1)
                     if result:

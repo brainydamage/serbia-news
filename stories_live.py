@@ -429,26 +429,16 @@ def step_of(system: str) -> str:
 
 
 # Предохранитель расходов (08.12): 07.12 после выкатки новых эпизодов порог пересборки срабатывал сразу, и эпизоды
-# делились бы заново каждую сборку, по $0.13 каждые 15 минут, пока кто-нибудь не заметит. Теперь у каждого шага — порог
-# на день: SPEND_TIMES его медианы за SPEND_WEEK прошлых дней, не меньше SPEND_FLOOR. Мелкий шаг (SPEND_SMALL) выше порога
-# до полуночи не спрашивает модель — сайт живёт дальше со старыми эпизодами, без итогов и т. п.; основной (раскладка,
-# склейка, аудит, срочное, сводка) не останавливается: без него темы замрут, — только сообщение. Потолок дня — общий с
-# переводом, в budget.py (22.12; до того — $4 на одни темы). О каждом пороге — одно сообщение в чат бота за день
+# делились бы заново каждую сборку, по $0.13 каждые 15 минут, пока кто-нибудь не заметит. Пределы шагов и дня — в budget.py
+# (с 22.12, вместе с переводом): шаг выше своего предела до полуночи по UTC не спрашивает модель, остальные работают.
+# Мелкий шаг (SPEND_SMALL) при этом бросает SpendStop: его вызовы обёрнуты, сайт живёт дальше со старыми эпизодами, без
+# итогов и т. п. О каждом пределе — одно сообщение в чат бота за день
 SPEND_SMALL = {"эпизоды", "итоги", "заголовки sr", "адреса", "имена"}
-SPEND_TIMES, SPEND_FLOOR, SPEND_WEEK = 3, 0.30, 7
 SPEND_ALERTS: list[str] = []  # сообщения этой сборки — уходят в чат после сохранения состояния (run)
 
 
 class SpendStop(RuntimeError):
     """Шаг остановлен предохранителем расходов до полуночи."""
-
-
-def spend_limit(state: dict, day: str, step: str) -> tuple[float, float]:
-    """(порог шага на день, его медиана за SPEND_WEEK прошлых дней)."""
-    past = [v.get("steps", {}).get(step, {}).get("usd", 0.0) for d, v in sorted(state.get("spent", {}).items()) if d < day]
-    past = sorted(past[-SPEND_WEEK:])
-    median = past[len(past) // 2] if past else 0.0
-    return max(SPEND_TIMES * median, SPEND_FLOOR), median
 
 
 def spender(state: dict, day: str):
@@ -471,9 +461,7 @@ def spender(state: dict, day: str):
     def allowed(step: str, need: float = 0.0) -> bool:
         if spend.rebuilding or step in spend.finishing:
             return True
-        if not budget.allowed(step, need):
-            return False
-        return step not in SPEND_SMALL or spent.get(day, {}).get("steps", {}).get(step, {}).get("usd", 0.0) < spend_limit(state, day, step)[0]
+        return budget.allowed(step, need)
 
     def spend(step: str, usage: dict) -> None:
         with lock:
@@ -490,31 +478,29 @@ def spender(state: dict, day: str):
         budget.add(name, usage["usd"], rebuild=spend.rebuilding)
         if spend.rebuilding:
             return
-        limit, median = spend_limit(state, day, name)
-        if step["usd"] >= limit:
-            tell(name, f"⚠️ Расход: шаг «{name}» за сегодня ${step['usd']:.2f}, обычно ${median:.2f} в день (порог ${limit:.2f}). "
-                       + ("Шаг остановлен до полуночи." if name in SPEND_SMALL else "Шаг не останавливаю: без него темы замрут — проверь."))
+        if budget.spent(name) >= (limit := budget.LIMITS.get(name, budget.LIMIT)):
+            tell(f"{name} {budget.today()}", f"⚠️ Расход: шаг «{name}» за сутки ${budget.spent(name):.2f} — предел ${limit:.2f}, в 2–3 раза "
+                                             "выше обычного. Похоже на сбой. Остальные шаги работают.")
         day_budget()
 
     def day_budget() -> None:
         """Сообщения о бюджете дня (вместе с переводом)."""
         now = budget.total()
-        if now >= budget.HARD:
-            tell(f"потолок {budget.today()}", f"⛔ Расход за сутки ${now:.2f} — потолок. До полуночи по UTC остановлено всё: новые новости "
-                                              "выходят без перевода и не попадают в темы.")
-        elif now >= budget.SOFT:
-            tell(f"бюджет {budget.today()}", f"⚠️ Расход за сутки ${now:.2f} — выше обычных ${budget.SOFT:.2f}. До полуночи по UTC без аудита, "
-                                             "эпизодов, итогов и новых имён тем; перевод, раскладка, срочное и сводка идут.")
+        steps = by_steps(spent.get(day, {}))
+        if budget.spent("перевод") >= budget.LIMITS["перевод"]:  # перевод идёт до тем и сам сообщить не может
+            tell(f"перевод {budget.today()}", f"⚠️ Расход: перевод за сутки ${budget.spent('перевод'):.2f} — вдвое выше обычного. Похоже на сбой. "
+                                              "До полуночи по UTC новые новости выходят без перевода, темы работают.")
+        if now >= budget.OTHERS:
+            tell(f"потолок {budget.today()}", f"⛔ Расход за сутки ${now:.2f} — потолок. До полуночи по UTC идут только перевод и раскладка, "
+                                              f"и то до ${budget.HARD:.2f}. Темы: {steps}")
+        elif now >= budget.WARN:
+            tell(f"бюджет {budget.today()}", f"💸 Расход за сутки ${now:.2f} — дороже обычного. Ничего не отключено. Темы: {steps}")
 
     def left(step: str) -> float:
-        """Сколько шагу ещё можно потратить сегодня: до его порога (мелкий шаг) и до потолка дня."""
+        """Сколько шагу ещё можно потратить сегодня: до его предела и до потолка дня."""
         if spend.rebuilding:
             return float("inf")
-        room = budget.left(step)
-        if step in SPEND_SMALL:
-            used = spent.get(day, {}).get("steps", {}).get(step, {}).get("usd", 0.0)
-            room = min(room, spend_limit(state, day, step)[0] - used)
-        return room
+        return budget.left(step)
 
     # finishing — шаги, которые доводят начатое до конца: предохранитель их не обрывает (эпизоды заново: оборванная
     # пересборка не сохраняется, и деньги за неё пропали бы зря). Начинают такое, только если влезает в left
@@ -2522,7 +2508,7 @@ def name_episodes(state: dict, vectors: dict, ask, sids: list[str]) -> int:
             # и тогда доводим до конца, предохранитель её не обрывает (spend.finishing)
             cost = (-(-(len(urls) if fresh or whole else len(none)) // EPISODE_CHUNK) + 1) * EPISODE_CALL_USD
             spend = getattr(ask, "spend", None)
-            room = min(spend.left("эпизоды"), spend.left("эпизоды заново")) if spend else float("inf")
+            room = spend.left("эпизоды") if spend else float("inf")
             if cost <= room and not (fresh or whole):
                 added = more_episodes(state, sid, stored, ask)
                 print(f"Сюжеты: эпизоды {sid} — новых к прежним: {added}", file=sys.stderr)
