@@ -16,18 +16,17 @@
 
 Пост — молния: факт одной-двумя фразами и ссылки на 2–3 издания разных сторон.
 
-Отправляет worker/ (POST /live): в канал LIVE_CHAT_ID, а пока он не задан — черновиком в чат жалоб. Под каждым
-черновиком (а когда пишем в канал — под его копией в чате жалоб) кнопки «✓ срочно» / «✗ могло подождать»; ответ на
-пост одной фразой — почему. Отмечать необязательно; список несрочного за день с 22.12 не приходит:
-пользователь не хочет управлять вручную. Отметки копит worker (GET /live), и каждый запрос к
-модели получает последние FEEDBACK из них как прецеденты редактора.
+Отправляет worker/ (POST /live): в канал LIVE_CHAT_ID, а пока он не задан — черновиком в чат жалоб. До 22.12 были ещё копия
+в чат жалоб с кнопками «✓ срочно» / «✗ могло подождать» и вечерний список несрочного: пользователь не хочет управлять
+вручную. Прежние отметки и опровергнутые посты worker отдаёт (GET /live) — каждый запрос к модели получает последние
+FEEDBACK из них как прецеденты.
 
 Опровержения (17.12, после молнии о «пожаре на заводе Крушик», который оказался замыканием на городской подстанции у
 ворот): WATCH после поста сборка смотрит новые новости его темы и похожих тем. Через CHECK_AT после поста или сразу, если
 в заголовке слово опровержения (DENIAL), Haiku (REFUTE_PROMPT) решает, опровергнут ли факт из поста, — не обновлён,
-а именно опровергнут. Да — в чат жалоб уходит алерт с готовой правкой и кнопками: «Исправить пост» (деталь: неверное
-зачёркнуто, ниже уточнение) и «Исправить + поправка» (само событие: ещё и пост-ответ на исходный, его увидят все — правку
-Telegram не показывает). В канал без кнопки ничего не уходит. Один алерт на пост.
+а именно опровергнут. Да — тот же вопрос задаём MODEL; согласны обе — worker сам правит пост в канале (неверное зачёркнуто,
+ниже уточнение) и отвечает на него поправкой: правку Telegram подписчикам не показывает. До 22.12 решал редактор кнопкой;
+пользователь: «пусть он правит пост + постит опровержение, чтобы подписчики видели». Одна поправка на пост.
 
     .venv/bin/python live.py [stories.json]   — локально: прогон по сохранённому состоянию, сборка за сборкой каждые
                                                  15 минут: какие темы дали бы сигнал, без запроса к модели и отправки
@@ -230,7 +229,7 @@ REFUTE_PROMPT = """Ты проверяешь посты Telegram-канала с
 - заявление политика или партии, что это ложь, без новых фактов; власть отрицает обвинения против себя, а другие стороны отрицание не подтверждают — это спор, а не опровержение;
 - противоречие в мелочи, которой в посте нет;
 - новость о другом событии, пусть и похожем.
-Если сомневаешься — refuted: false. Ложная тревога отвлекает редактора, но в канал без него ничего не уйдёт.
+Если сомневаешься — refuted: false. Правка и поправка уходят в канал сами, без редактора, и их увидят все подписчики: ошибочная поправка хуже пропущенной.
 
 Для refuted: true ещё:
 - level: detail — главное событие было, неверна подробность (масштаб, место, участники, число, причина); event — главного события не было или оно было совсем другим (не пожар на заводе, а замыкание; не задержали; не приняли);
@@ -238,7 +237,7 @@ REFUTE_PROMPT = """Ты проверяешь посты Telegram-канала с
 - by — кто опровергает: издание и на кого ссылается;
 - strike — точный кусок текста поста, который неверен, дословно, символ в символ, как можно короче; если неверное нельзя выделить куском — пусто;
 - note — уточнение, которое встанет под пост: как на самом деле, со ссылкой на источник («по данным Tanjug, …»), до 200 знаков, без оценок и извинений;
-- notice — только для event: текст поста-поправки ответом на исходный, до 260 знаков: что сообщили раньше и что оказалось на самом деле, кто это сказал. Имена по-русски, названия изданий латиницей;
+- notice — текст поста-поправки ответом на исходный, до 260 знаков: что сообщили раньше и что оказалось на самом деле, кто это сказал. Начинай сразу с сути: слово «Поправка» перед текстом уже стоит. Имена по-русски, названия изданий латиницей;
 - picks — номера 1–3 новостей из after, которые показывают опровержение, по возможности разных сторон."""
 REFUTE_SCHEMA = {
     "type": "object",
@@ -674,8 +673,7 @@ def refute_request(state: dict, todo: list[tuple[dict, list[str]]], tz) -> tuple
 
 
 def fixed(state: dict, p: dict, r: dict, urls: list[str], now: str, tz) -> tuple[str, str]:
-    """(новый текст поста — неверное зачёркнуто, ниже уточнение со ссылками; пост-поправка ответом на исходный —
-    только для level event, иначе пусто)."""
+    """(новый текст поста — неверное зачёркнуто, ниже уточнение со ссылками; пост-поправка ответом на исходный)."""
     body, strike = esc(p["text"]), esc(r.get("strike", "").strip())
     if strike and strike in body:
         body = body.replace(strike, f"<s>{strike}</s>", 1)
@@ -683,56 +681,75 @@ def fixed(state: dict, p: dict, r: dict, urls: list[str], now: str, tz) -> tuple
     by = ", ".join(f'<a href="{esc(u)}">{esc(state["items"][u]["source"])}</a>' for u in urls)
     note = f'<i>Уточнение {datetime.fromisoformat(now).astimezone(tz):%H:%M}: {esc(r.get("note", "").strip() or r.get("claim", ""))}</i>'
     edit = f"⚡ <b>{body}</b>" + (f"\n\n{refs}" if refs else "") + f"\n\n{note}" + (f" ({by})" if by else "") + f"\n\n{FOOTER}"
-    notice = r.get("notice", "").strip() if r.get("level") == "event" else ""
-    return edit, (f"⚠️ <b>Поправка: {esc(notice)}</b>" + (f"\n\n{by}" if by else "") if notice else "")
+    notice = r.get("notice", "").strip() or r.get("claim", "").strip() or r.get("note", "").strip()
+    return edit, f"⚠️ <b>Поправка: {esc(notice)}</b>" + (f"\n\n{by}" if by else "")
+
+
+def refuted_by(state: dict, todo: list[tuple[dict, list[str]]], tz, client, spend, model: str,
+               price: tuple[float, float] | None = None) -> dict[str, tuple[dict, list[str]]]:
+    """Что модель сочла опровергнутым: id поста → (ответ, новости для ссылок, по одной на издание, до трёх). Без новости,
+    которая показывает опровержение, не считается: поправка в канале идёт со ссылкой."""
+    content, shown = refute_request(state, todo, tz)
+    answer, usage = stories.ask_model(client, REFUTE_PROMPT, content, REFUTE_SCHEMA, "medium", model, price)
+    spend("опровержения", usage)
+    out = {}
+    for a in answer.get("posts", []):
+        n = a.get("id", "")[1:]
+        if not (a.get("refuted") and n.isdigit() and int(n) < len(todo)) or not (a.get("note") or a.get("claim")):
+            continue
+        news, seen, urls = shown[int(n)], set(), []
+        for i in a.get("picks", []):
+            if isinstance(i, int) and 0 <= i < len(news) and state["items"][news[i]]["source"] not in seen:
+                seen.add(state["items"][news[i]]["source"])
+                urls.append(news[i])
+        if urls:
+            out[todo[int(n)][0]["id"]] = (a, urls[:3])
+    return out
 
 
 def refutes(state: dict, live: dict, now: str, tz, spend) -> None:
-    """Опровергнуто ли что-то из постов: алерт с готовой правкой — в чат жалоб, решает редактор (worker, кнопки
-    live:fix / live:fixpost / live:nofix). Не дошёл алерт — шлём снова следующей сборкой."""
+    """Опровергнуто ли что-то из постов. Haiku нашёл — переспрашиваем MODEL: в канал уходит, только если согласны обе
+    (таких случаев — один на десяток молний, второй вопрос ≈ 1–2 цента). Не дошло до worker — шлём снова следующей сборкой."""
     for p in live["posts"]:
         if p.get("refute") and not p["refute"].get("sent"):
-            send_refute(p)
+            send_refute(p, is_night(now, tz))
     todo = watched(state, live, now)
     if not todo or not getattr(spend, "allowed", lambda _: True)("опровержения"):
         return
     import anthropic
 
-    content, shown = refute_request(state, todo, tz)
-    answer, usage = stories.ask_model(anthropic.Anthropic(max_retries=translate.API_RETRIES), REFUTE_PROMPT, content,
-                                      REFUTE_SCHEMA, "medium", REFUTE_MODEL)
-    spend("опровержения", usage)
+    client = anthropic.Anthropic(max_retries=translate.API_RETRIES)
+    first = refuted_by(state, todo, tz, client, spend, REFUTE_MODEL)
+    again = [(p, news) for p, news in todo if p["id"] in first]
     for p, _ in todo:
-        p["checked"] = now
+        if p["id"] not in first:
+            p["checked"] = now
+    sure = refuted_by(state, again, tz, client, spend, MODEL, PRICE) if again else {}  # ошибка — спросим в следующей сборке
     found = []
-    for a in answer.get("posts", []):
-        n = a.get("id", "")[1:]
-        if not (a.get("refuted") and n.isdigit() and int(n) < len(todo)) or not (a.get("note") or a.get("claim")):
+    for p, _ in again:
+        p["checked"] = now
+        if p["id"] not in sure:
+            found.append(f'{p["name"][:50]} — не подтвердилось: {first[p["id"]][0].get("claim", "")[:100]}')
             continue
-        p, news = todo[int(n)][0], shown[int(n)]
-        seen, urls = set(), []
-        for i in a.get("picks", []):
-            if isinstance(i, int) and 0 <= i < len(news) and state["items"][news[i]]["source"] not in seen:
-                seen.add(state["items"][news[i]]["source"])
-                urls.append(news[i])
-        edit, notice = fixed(state, p, a, urls[:3], now, tz)
-        p["refute"] = {"t": now, "level": a.get("level", "detail"), "claim": a.get("claim", ""), "by": a.get("by", ""),
-                       "edit": edit, "notice": notice}
-        send_refute(p)
+        a, urls = sure[p["id"]]
+        edit, notice = fixed(state, p, a, urls, now, tz)
+        p["refute"] = {"t": now, "level": a.get("level", "detail"), "claim": a.get("claim", "") or a.get("note", ""),
+                       "by": a.get("by", ""), "edit": edit, "notice": notice}
+        send_refute(p, is_night(now, tz))
         found.append(f'{p["name"][:50]} — {p["refute"]["level"]}: {p["refute"]["claim"][:100]}')
-    print(f"Live: опровержения — проверено постов {len(todo)}" + (f", найдено: {'; '.join(found)}" if found else ", нет")
-          + f", ≈ ${usage['usd']:.3f}", file=sys.stderr)
+    print(f"Live: опровержения — проверено постов {len(todo)}" + (f", найдено: {'; '.join(found)}" if found else ", нет"), file=sys.stderr)
 
 
-def send_refute(p: dict) -> None:
+def send_refute(p: dict, quiet: bool) -> None:
+    """Правка поста и поправка — в канал через worker; quiet — ночью, без звука."""
     r = p["refute"]
-    reply = translate.reports_api({"refute": {"id": p["id"], "fact": p["text"], "level": r["level"], "claim": r["claim"],
-                                              "by": r["by"], "edit": r["edit"], "notice": r["notice"]}}, "live")
+    reply = translate.reports_api({"refute": {"id": p["id"], "level": r["level"], "claim": r["claim"], "by": r["by"],
+                                              "edit": r["edit"], "notice": r["notice"], "quiet": quiet}}, "live")
     if reply and reply.get("ok"):
         r["sent"] = True
-        print(f"Live: алерт об опровержении — {p['text'][:80]}", file=sys.stderr)
+        print(f"Live: {'пост исправлен, поправка в канале' if reply.get('fixed') else 'пост не исправлен'} — {p['text'][:80]}", file=sys.stderr)
     else:
-        print(f"Live: worker не принял алерт об опровержении — {reply}"[:300], file=sys.stderr)
+        print(f"Live: worker не исправил пост — {reply}"[:300], file=sys.stderr)
 
 
 if __name__ == "__main__":

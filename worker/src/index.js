@@ -20,14 +20,10 @@
 //   прошёл. Пока DAILY_CHAT_ID не задан — черновиком в чат жалоб. Одну сводку на день и чат отправляем один раз:
 //   сборка может прислать её снова, если её кэш пропал.
 // POST /live {id, text, theme, fact} — от сборки (live.py): срочное молнией в канал LIVE_CHAT_ID (@vestomat_live), а пока
-//   он не задан — черновиком в чат жалоб. Под черновиком (или под копией поста в чате жалоб) кнопки «✓ срочно» / «✗ могло
-//   подождать» (live:ok:id, live:no:id); ответ на пост или на «почему?» одной фразой — причина. POST /live {rejected, day} —
-//   раз в день список тем, которые модель сочла несрочными, с кнопкой «надо было» (live:miss:id) у каждой.
-//   GET /live — для сборки: отмеченные решения с причинами, прецеденты для модели. Всё — в одном ключе KV "live".
-//   POST /live {refute: {id, fact, level, claim, by, edit, notice}} — сборка нашла опровержение поста: алерт в чат жалоб
-//   с готовой правкой и кнопками «Исправить пост» (live:fix:id — editMessageText поста в канале: неверное зачёркнуто,
-//   ниже уточнение), «Исправить + поправка» (live:fixpost:id — ещё и notice ответом на пост, его увидят все) и
-//   «Не опровержение» (live:nofix:id). Исправленный пост — прецедент «ложная молния» для модели.
+//   он не задан — черновиком в чат жалоб. GET /live — для сборки: прецеденты для модели — опровергнутые посты и отметки
+//   кнопками (кнопки были до 22.12). Всё — в одном ключе KV "live".
+//   POST /live {refute: {id, level, claim, by, edit, notice, quiet}} — сборка нашла опровержение поста: правим его в канале
+//   (editMessageText: неверное зачёркнуто, ниже уточнение) и отвечаем на него поправкой notice, её увидят все; quiet — без звука.
 // POST /telegram — webhook бота: строки «Air Serbia = Air Serbia» или «удалить Air Serbia» из нашего чата
 //   worker коммитит в glossary.json на GitHub (секрет GITHUB_TOKEN), а коммит запускает сборку.
 //   Команды сюжетам (теневой режим, vestomat.rs/plot/) — «/move 1234 s471», «/split s191», «/unmerge s102», «/merge s1 s2» —
@@ -74,7 +70,7 @@ const FEEDS_TITLE = "📡 СТОРОЖ ЛЕНТ";
 const ESSENCE_MODEL = "claude-haiku-5-5";
 const REWRITE_MODEL = "claude-sonnet-5-5";  // переписывает описание, на которое пожаловались
 const ESSENCE_PRICES = { [ESSENCE_MODEL]: [0.10, 0.50], [REWRITE_MODEL]: [2.0, 10.0] };  // $ за миллион токенов: вход, выход
-const ESSENCE_USD_PER_DAY = 0.05;  // ~80 фраз (до 22.12 — $0.30, больше $0.046 в день не бывало); запас под это — в budget.py. Дальше до полуночи по Белграду — только из кэша
+const ESSENCE_USD_PER_DAY = 0.08;  // до 22.12 — $0.30, больше $0.046 в день не бывало; запас под это — в budget.py. Дальше до полуночи по Белграду — только из кэша
 const ESSENCE_PER_IP_PER_HOUR = 60;
 const ESSENCE_LIMIT = 200;  // знаков; длиннее — просим сократить, потом режем по «;»
 const ESSENCE_KEEP_SECONDS = 7 * 24 * 3600;
@@ -103,6 +99,7 @@ const COMMANDS_KEEP = 200;  // последних команд в файле: с
 const WEBHOOK_VERSION = "2";  // 2 — и нажатия кнопок (callback_query)
 const LIVE_KEPT = 120;  // записей в ключе "live": постов и несрочных тем, отмеченных и нет
 const LIVE_VERDICTS = { ok: "✓ отмечено: срочно", no: "✗ отмечено: могло подождать", miss: "отмечено: надо было" };
+const LIVE_FIX_TRIES = 3;  // сборок подряд пробуем исправить опровергнутый пост
 const LIVE_FIXED = { fix: "✓ пост исправлен", fixpost: "✓ пост исправлен, поправка отправлена", nofix: "отмечено: не опровержение" };
 const GLOSSARY_HELP = [
   "Чтобы добавить название в глоссарий, напиши строку «как в оригинале = как по-русски», можно несколько строк:",
@@ -556,7 +553,7 @@ async function daily(request, env) {
   return json({ ok: true, to: where, kind, ...(edit ? { edited: true } : {}), ...(richError ? { rich_error: richError } : {}) });
 }
 
-// срочное от сборки (live.py) — или список несрочного за день
+// срочное от сборки (live.py) — или правка опровергнутого поста
 async function livePost(request, env) {
   const body = await request.json();
   const live = (await env.REPORTS.get("live", "json")) || { items: [] };
@@ -565,71 +562,47 @@ async function livePost(request, env) {
     return env.REPORTS.put("live", JSON.stringify(live));
   };
   if (body.refute) return liveRefute(env, live, body.refute, save);
-  if (Array.isArray(body.rejected)) {
-    const rows = body.rejected.filter(r => r?.id && r?.name).slice(0, 15);
-    if (!rows.length) return json({ ok: true, to: "draft" });
-    const text = [`🗂 Live: несрочное с прошлого списка (${rows.length})`, "",
-      ...rows.map((r, k) => `${k + 1}. ${r.time || ""} ${r.name}${r.reason ? ` — ${r.reason}` : ""}`.trim()), "",
-      "Если что-то из этого надо было прислать сразу — нажми кнопку с его номером."].join("\n");
-    const keyboard = rows.map((r, k) => [{ text: `Надо было: ${k + 1}. ${r.name}`.slice(0, 60), callback_data: `live:miss:${r.id}`.slice(0, 64) }]);
-    const sent = await telegram(env, "sendMessage", { text: text.slice(0, 4000), reply_markup: { inline_keyboard: keyboard } });
-    if (!sent) return json({ error: "telegram" }, 502);
-    for (const r of rows) live.items.push({ id: r.id, kind: "rejected", msg: sent.message_id, text: r.name, why: r.reason || "", t: belgrade(Date.now()) });
-    await save();
-    return json({ ok: true, to: "draft" });
-  }
   const { id, text, theme, fact } = body;
   if (!id || typeof text !== "string" || !text) return json({ error: "bad request" }, 400);
   if (live.items.some(i => i.id === id && i.kind === "post")) return json({ ok: true, already: true });
   const channel = env.LIVE_CHAT_ID || "";
-  const buttons = { inline_keyboard: [[{ text: "✓ срочно", callback_data: `live:ok:${id}` }, { text: "✗ могло подождать", callback_data: `live:no:${id}` }]] };
   const base = { parse_mode: "HTML", link_preview_options: { is_disabled: true } };
-  let posted = null;
-  if (channel) {
-    posted = await telegram(env, "sendMessage", { chat_id: channel, text, ...base });
-    if (!posted) return json({ error: "telegram channel" }, 502);
-  }
-  const head = channel ? `Отправлено в ${channel}` : "Черновик Vestomat Live";
-  const copy = await telegram(env, "sendMessage", { text: `<i>${head}</i>\n\n${text}`, reply_markup: buttons, ...base });
-  if (!copy && !channel) return json({ error: "telegram" }, 502);
+  const posted = await telegram(env, "sendMessage", channel ? { chat_id: channel, text, ...base } : { text: `<i>Черновик Vestomat Live</i>\n\n${text}`, ...base });
+  if (!posted) return json({ error: "telegram" }, 502);
   // chan — номер поста в канале: по нему правим пост и отвечаем поправкой; html — его текст, если правки не будет
-  live.items.push({ id, kind: "post", msg: copy?.message_id, chan: posted?.message_id, html: text, text: String(fact || ""), theme: String(theme || ""), t: belgrade(Date.now()) });
+  live.items.push({ id, kind: "post", ...(channel ? { chan: posted.message_id } : { msg: posted.message_id }), html: text, text: String(fact || ""), theme: String(theme || ""), t: belgrade(Date.now()) });
   await save();
   return json({ ok: true, to: channel || "draft" });
 }
 
-// сборка нашла опровержение поста: алерт с готовой правкой, решает редактор. Один алерт на пост
+// сборка нашла опровержение поста: правим его в канале и отвечаем на него поправкой. Одна поправка на пост. Поправка
+// не ушла — следующая сборка пришлёт то же самое, и правку не повторяем. Запись одна, в конце: KV — не чаще раза в секунду на ключ
 async function liveRefute(env, live, r, save) {
-  if (!r?.id || typeof r.edit !== "string" || !r.edit) return json({ error: "bad request" }, 400);
+  if (!r?.id || typeof r.edit !== "string" || !r.edit || !r.notice) return json({ error: "bad request" }, 400);
   const item = live.items.findLast(i => i.id === r.id && i.kind === "post");
-  if (item?.refute?.alerted) return json({ ok: true, already: true });
-  const event = r.level === "event" && r.notice;
-  const text = [
-    `⚠️ <b>Live: похоже на опровержение</b>${event ? " — самого события" : " — подробности"}`, "",
-    `Пост: «${htmlEsc(String(r.fact || item?.text || ""))}»`,
-    `Неверно: ${htmlEsc(String(r.claim || ""))}`,
-    r.by ? `Кто: ${htmlEsc(String(r.by))}` : "", "",
-    "<i>Пост станет таким:</i>", "", r.edit,
-    event ? `\n<i>И ответом на пост в канале:</i>\n\n${r.notice}` : "",
-    item?.chan ? "" : "\n<i>Номер поста в канале неизвестен (пост до 17.12 или черновик) — кнопки не исправят его, только отметят.</i>",
-  ].filter((x, k, a) => x !== "" || a[k - 1] !== "").join("\n");
-  const fix = { text: "Исправить пост", callback_data: `live:fix:${r.id}`.slice(0, 64) };
-  const fixpost = { text: "Исправить + поправка", callback_data: `live:fixpost:${r.id}`.slice(0, 64) };
-  const keyboard = [event ? [fixpost, fix] : [fix, fixpost], [{ text: "Не опровержение", callback_data: `live:nofix:${r.id}`.slice(0, 64) }]];
-  const sent = await telegram(env, "sendMessage", {
-    text: text.slice(0, 4000), parse_mode: "HTML", link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: keyboard },
-    ...(item?.msg ? { reply_parameters: { message_id: item.msg, allow_sending_without_reply: true } } : {}),
-  });
-  if (!sent) return json({ error: "telegram" }, 502);
-  if (item) {
-    item.refute = { level: r.level === "event" ? "event" : "detail", claim: String(r.claim || ""), by: String(r.by || ""),
-      edit: r.edit, notice: String(r.notice || ""), alerted: sent.message_id };
-    await save();
+  if (item?.refute?.done || item?.refute?.alerted) return json({ ok: true, already: true, fixed: item.refute.done === "auto" });
+  const channel = env.LIVE_CHAT_ID || "";
+  if (!channel || !item?.chan) return json({ ok: true, fixed: false });  // черновик или номер поста неизвестен — править нечего
+  item.refute = { tries: 0, ...item.refute, level: r.level === "event" ? "event" : "detail", claim: String(r.claim || ""), by: String(r.by || ""),
+    edit: r.edit, notice: String(r.notice) };
+  const base = { chat_id: channel, parse_mode: "HTML", link_preview_options: { is_disabled: true } };
+  if (!item.refute.edited && await telegram(env, "editMessageText", { ...base, message_id: item.chan, text: r.edit })) {
+    Object.assign(item, { html: r.edit, refuted: item.refute.level, claim: item.refute.claim });
+    item.refute.edited = true;
   }
-  return json({ ok: true });
+  const sent = item.refute.edited && await telegram(env, "sendMessage", { ...base, text: item.refute.notice, disable_notification: !!r.quiet,
+    reply_parameters: { message_id: item.chan } });
+  if (sent) item.refute.done = "auto";
+  else if (++item.refute.tries >= LIVE_FIX_TRIES) {  // пост удалили или Telegram не принимает — не долбить его каждую сборку
+    item.refute.done = "failed";
+    await notify(env, `⚠️ Live: ${item.refute.edited ? "пост исправлен, но поправка не отправилась" : "не получилось исправить пост"}.\nПост: «${item.text}»\nНеверно: ${item.refute.claim}`);
+  }
+  await save();
+  if (sent) return json({ ok: true, fixed: true });
+  return item.refute.done ? json({ ok: true, fixed: false }) : json({ error: "telegram" }, 502);
 }
 
-// кнопка под алертом об опровержении: правим пост в канале (и отвечаем поправкой) или отмечаем «не опровержение»
+// кнопка под алертом об опровержении (алерты были до 22.12): правим пост в канале (и отвечаем поправкой) или отмечаем «не опровержение»
 async function liveFix(env, query, m, answer) {
   const live = (await env.REPORTS.get("live", "json")) || { items: [] };
   const item = live.items.findLast(i => i.id === m[2] && i.kind === "post");
@@ -659,7 +632,7 @@ function htmlEsc(text) {
   return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-// кнопка под постом Live или под списком несрочного: отметка — прецедент для модели. Нажатую кнопку меняем на «отмечено»
+// кнопка под копией поста Live или под списком несрочного (были до 22.12): отметка — прецедент для модели. Нажатую кнопку меняем на «отмечено»
 // (под списком — убираем), и спрашиваем почему: ответ на этот вопрос — причина
 async function liveButton(env, query) {
   const answer = text => telegram(env, "answerCallbackQuery", { callback_query_id: query.id, text });
