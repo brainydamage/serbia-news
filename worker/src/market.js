@@ -6,7 +6,8 @@
 //   ⭐ свой кандидат (/focus): цена «Да» сдвинулась за час на FOCUS_JUMP — с причиной: крупные сделки и новости о нём;
 //   🕵️ возможный инсайдер (INSIDERS) купил или продал на INSIDER_USD и больше за раз;
 //   🚀 / ⬇️ чужой кандидат прошёл в лидеры (держится от LEAD) или выбыл (держится ниже OUT) — см. level;
-//   🚨 новая история о выборе премьера (POST /market от сборки) — одна строка на тему, пересказы её же — уже нет;
+//   🚨 новая история о выборе премьера (POST /market от сборки) — одна строка на тему, пересказы её же — уже нет. Когда исход
+//     почти решён (лидер от SETTLED, с 24.12), — только вехи: голосование, избрание, срыв (milestones.js), в сводке тоже;
 //   🆕 на рынке появился новый кандидат (Polymarket переименовал заготовку «Person X» — так 26.10 появился Саичич).
 // Тихо, сводкой (🗞) в DIGEST_HOURS по Белграду, не ночью: цены лидеров и своих за время с прошлой сводки, что купили и
 //   продали 👤 и 🕵️ (activity — история, копить не нужно), новости по темам: о выборе премьера и со своими кандидатами,
@@ -26,6 +27,7 @@
 // лимит записей KV общий с остальным worker.
 
 import { paperLines } from "./paper.js";
+import { milestone, MILESTONES } from "./milestones.js";
 
 const EVENT_ID = "655483";
 const EVENT_URL = "https://polymarket.com/event/next-prime-minister-of-serbia-20260629223938642";
@@ -70,6 +72,11 @@ const DIGEST_USD = 20; // в сводке — игроки, купившие и�
 const LEAD = 0.2; // 🚀 в лидеры: «Да» все последние 10 минут не ниже этого
 const LEAD_KEEP = 0.15; // из лидеров — когда все 10 минут ниже этого (не дёргаемся на пустом стакане)
 const OUT = 0.05; // ⬇️ выбыл: все 10 минут ниже этого
+// Исход почти решён: у лидера «Да» от стольких — из новостей остаются только вехи. Упадёт ниже — снова идёт борьба, и новости
+// о выборе премьера сами возвращаются целиком
+const SETTLED = 0.8;
+const MILESTONE_PAUSE = 12 * 3600; // о вехе одного вида — не чаще: её пересказывают двадцать изданий
+const QUIET_MOVE = 0.03; // тихая сводка без новостей и сделок: сдвиг цены меньше этого — не повод её слать
 const DIGEST_HOURS = [9, 12, 15, 18, 21]; // 🗞 сводка — в эти часы по Белграду; ночью нет, утренняя — за ночь
 const TZ = "Europe/Belgrade";
 const PRICED = 0.02; // за ценой следим у кандидатов от стольких; остальные — копеечные лотерейные билеты
@@ -441,10 +448,16 @@ export async function marketTick(env, telegram, now = Math.floor(Date.now() / 10
 
   // 🗞 сводка — тихо. Без цен (Polymarket не ответил) не шлём: следующий запуск в этот же час попробует снова
   if (due && prices.size && !blocked && (!unloaded || local.minute >= 30) && await marketChat(env)) {
-    const news = ((await env.REPORTS.get("market_digest_news", "json")) || []).filter(n => n.at > from);
+    const quiet = isSettled(cands);
+    const news = ((await env.REPORTS.get("market_digest_news", "json")) || []).filter(n => n.at > from && (!quiet || n.kind));
     const paper = await paperLines(env, from).catch(error => (errors.push(error.message), []));
-    await send(env, telegram, digestText({ cands, prices, focused, results, news, paper, from, now }), true);
-    digest = { slot, at: now };
+    const traded = results.some(r => (r.value?.data || []).filter(t => t.type === "TRADE" && t.timestamp > from)
+      .reduce((sum, t) => sum + (t.usdc_size ?? 0), 0) >= DIGEST_USD);
+    const moved = [...prices].some(([id, h]) => Math.abs(cands.get(id).price - h.ago) >= QUIET_MOVE);
+    if (!quiet || news.length || paper.length || traded || moved) {
+      await send(env, telegram, digestText({ cands, prices, focused, results, news, paper, from, now }), true);
+      digest = { slot, at: now };
+    } else digest = { slot, at: from }; // сказать нечего: этот час пропускаем, следующая сводка — и за него
   }
 
   for (const [id, j] of Object.entries(jumps)) if (now - (j.at ?? j) > 86400) delete jumps[id];
@@ -777,6 +790,9 @@ async function orderCommand(env, command, rest) {
     `${near(value)}¢, когда исполнится и если пропадёт из стакана.\n\n${orderList(list, cands, wallet)}`;
 }
 
+// исход почти решён (см. SETTLED); цен нет — считаем, что решён: лишняя тишина лучше шестидесяти 🚨
+const isSettled = cands => !cands.size || Math.max(...[...cands.values()].map(c => c.price)) >= SETTLED;
+
 // POST /market — новости от сборки
 export async function marketNews(request, env, telegram) {
   const body = await request.json();
@@ -791,11 +807,21 @@ export async function marketNews(request, env, telegram) {
   const now = Math.floor(Date.now() / 1000);
   const keep = list => list.filter(n => now - n.at <= 48 * 3600);
   const news = items.map(i => ({ story: i.story || null, url: i.url, source: i.source, title: i.ru || i.title, at: now,
-    mentions: i.mentions || [], selection: i.selection !== false }));
+    mentions: i.mentions || [], selection: i.selection !== false, kind: milestone(i.title, i.ru)?.kind }));
+  let cands = new Map();
+  try {
+    cands = await candidates();
+  } catch (error) {
+    console.log("market news prices:", error.message);
+  }
+  const quiet = isSettled(cands);
 
-  // всё — в сводку
-  const digest = keep((await env.REPORTS.get("market_digest_news", "json")) || []);
-  await env.REPORTS.put("market_digest_news", JSON.stringify([...digest, ...news].slice(-300)));
+  // в сводку — всё, а когда исход почти решён, — только вехи
+  const forDigest = quiet ? news.filter(n => n.kind) : news;
+  if (forDigest.length) {
+    const digest = keep((await env.REPORTS.get("market_digest_news", "json")) || []);
+    await env.REPORTS.put("market_digest_news", JSON.stringify([...digest, ...forDigest].slice(-300)));
+  }
   // свои кандидаты — ещё и к скачку их цены (focusJump)
   const mine = news.filter(n => ofFocus(n).length);
   if (mine.length) {
@@ -808,20 +834,15 @@ export async function marketNews(request, env, telegram) {
   // 🚨 сразу — только новые истории о выборе премьера: тема, о которой ещё не сообщали (пересказы — уже в сводку)
   const told = keep((await env.REPORTS.get("market_stories", "json")) || []);
   const stories = [];
-  for (const n of news.filter(n => n.selection)) {
-    if (told.some(t => sameStory(t, n))) continue;
-    const s = stories.find(x => sameStory(x.items[0], n));
+  const same = quiet ? (a, b) => a.kind === b.kind : sameStory;
+  for (const n of news.filter(n => quiet ? n.kind : n.selection)) {
+    if (told.some(t => same(t, n) && (!quiet || now - t.at < MILESTONE_PAUSE))) continue;
+    const s = stories.find(x => same(x.items[0], n));
     if (s) s.items.push(n);
     else stories.push({ items: [n] });
   }
   if (!stories.length) return { sent: 0 };
   await env.REPORTS.put("market_stories", JSON.stringify([...told, ...stories.map(s => s.items[0])].slice(-100)));
-  let cands = new Map();
-  try {
-    cands = await candidates();
-  } catch (error) {
-    console.log("market news prices:", error.message);
-  }
   // лидеры и ⭐ свои кандидаты, даже если они не в первой четвёрке
   const lead = [...cands.values()].sort((a, b) => b.price - a.price).slice(0, 4);
   const extra = [...cands.values()].filter(c => names.has(c.name) && !lead.includes(c));
@@ -830,7 +851,7 @@ export async function marketNews(request, env, telegram) {
     const more = new Set(rest.map(n => n.source).filter(s => s !== first.source)).size;
     return `• <a href="${esc(first.url)}">${esc(first.source)}</a>: ${esc(first.title)}${more ? ` <i>(+${more} изд.)</i>` : ""}`;
   });
-  await send(env, telegram, [`🚨 <b>Выбор премьера</b>`, ...lines, prices ? `«Да» сейчас: ${prices}` : ""].filter(Boolean).join("\n"));
+  await send(env, telegram, [`🚨 <b>${quiet ? stories.map(x => MILESTONES.find(m => m.kind === x.items[0].kind).title).join(" · ") : "Выбор премьера"}</b>`, ...lines, prices ? `«Да» сейчас: ${prices}` : ""].filter(Boolean).join("\n"));
   return { sent: stories.length };
 }
 
