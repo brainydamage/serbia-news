@@ -48,6 +48,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import COSTS_PAGE from "./costs.html";
 import { marketTick, marketNews, marketStatus, marketChat, bindChat, alertCommand } from "./market.js";
 import { paperTick, copyCommand } from "./paper.js";
+import { rikTick } from "./rik.js";
 
 const ORIGINS = ["https://vestomat.rs", "http://localhost:8765"];
 const DATA_URL = "https://vestomat.rs/data.json";
@@ -180,6 +181,7 @@ export default {
   // У каждого cron свой запуск — и свой лимит в 50 запросов наружу: монитор его почти выбирает, копии нужен свой
   async scheduled(controller, env, ctx) {
     if (controller.cron !== MARKET_CRON) {
+      ctx.waitUntil(rikTick(env, telegram).then(r => r.done || console.log("rik:", JSON.stringify(r))).catch(error => console.log("rik tick:", error.message)));
       ctx.waitUntil(paperTick(env, telegram).catch(error => console.log("paper tick:", error.message)));
       return;
     }
