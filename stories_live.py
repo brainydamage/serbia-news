@@ -1938,9 +1938,10 @@ h1{margin:14px 0 4px;font-size:32px;font-weight:900;color:var(--strong);line-hei
 /* «По сюжетам»: каждый сюжет раскрыт — название, полоска по дням, 3 свежие новости и «Ещё», остальные по дням */
 .ep{padding:18px 0 8px;border-bottom:1.5px solid var(--soft)}
 .ep-t{margin:0;font-size:19px;line-height:1.3;color:var(--strong)}
-.ep-line{display:flex;gap:10px;align-items:center;margin:4px 0 10px;color:var(--faint);font-size:13px}
-.spark{display:inline-flex;gap:2px;align-items:flex-end;height:16px}
-.spark i{display:block;width:6px;background:var(--muted);border-radius:1px;opacity:.55}
+.ep-line{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin:4px 0 10px;color:var(--faint);font-size:13px}
+.ep-line>span{white-space:nowrap}
+.spark{display:inline-flex;gap:2px;align-items:flex-end;height:16px;max-width:100%}
+.spark i{display:block;width:6px;min-width:1px;background:var(--muted);border-radius:1px;opacity:.55}
 .spark i.z{opacity:.2}
 .ep .group:first-of-type{margin-top:6px}
 .ep-more{border:0;background:none;padding:2px 0 8px;font:inherit;font-size:14px;font-weight:700;color:var(--muted);cursor:pointer}
