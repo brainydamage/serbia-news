@@ -890,6 +890,9 @@ def run(archive: dict, sections: dict) -> None:
         # оригинальный заголовок — для /sr/plot/: в it["title"] — перевод, а архив помнит новость только ARCHIVE_DAYS
         if "orig" not in it and (archive.get(u, {}).get("title") or u in backfill):
             it["orig"] = archive.get(u, {}).get("title") or backfill[u]
+        # перевод могли исправить (glossary.json), а новость уже разложена: на страницах тем — нынешний, как в ленте
+        if ru := ((archive.get(u) or {}).get("ru") or {}).get("title"):
+            it["title"] = ru
     # что сделала эта сборка — сводкой наверху страницы
     state["last"] = {"t": now, "rebuilt": rebuilt, "news": [u for u, _ in items], "commands": [c["result"] for c in done],
                      "merges": [[m["keep"], m["gone"]] for m in state.get("merges", [])[merges:]],
@@ -1429,7 +1432,7 @@ SR_NEWS, SR_OUTLETS = ("vest", "vesti", "vesti"), ("medij", "medija", "medija")
 # state["sr_heads"] {русский: сербский}, в нём только заголовки нынешней страницы. Haiku, около цента в день
 SR_HEAD_PROMPT = """Ты переводишь заголовки сюжетов агрегатора новостей о Сербии с русского на сербский язык, латиницей.
 Вход — JSON: heads — заголовки, id вида H…: ru — заголовок по-русски, orig — оригинальный заголовок новости, по которой он написан (бывает пустым, на сербском, английском или русском).
-Для каждого верни text — точный перевод ru: тот же смысл и тот же нейтральный тон, без добавлений и без кликбейта. Имена людей, мест и организаций — в сербском написании латиницей; как они пишутся, смотри в orig (Vukićević, Galerija, Stara Pazova, SNS, REM). Точку в конце не ставь."""
+Для каждого верни text — точный перевод ru: тот же смысл и тот же нейтральный тон, без добавлений и без кликбейта. Имена людей, мест и организаций — в сербском написании латиницей; как они пишутся, смотри в orig (Vukićević, Galerija, Stara Pazova, SNS, REM). Кавычки — только «ёлочки», как в ru. Точку в конце не ставь."""
 SR_HEAD_SCHEMA = {
     "type": "object",
     "properties": {
@@ -1448,6 +1451,13 @@ SR_HEAD_SCHEMA = {
 }
 
 
+def sr_head(text: str) -> str:
+    """Сербское название из ответа модели: «ёлочки» → „ “. Кавычка без пары — название оборвано, вернём "": 30.12
+    модель закрыла „Novi Sad прямой кавычкой, а та закончила строку JSON — «Arest direktora JGSP „Novi Sad»."""
+    text = stories.clean_name(text).replace("«", "„").replace("»", "“")
+    return "" if text.count("„") > sum(text.count(q) for q in "“”\"") else text
+
+
 def sr_headlines(state: dict, vectors: dict, ask) -> int:
     """Перевод заголовков сюжетов страницы на сербский (SR_HEAD_PROMPT), только новых. Возвращает, сколько перевели."""
     shown, _, _ = page_stories(state, state["built"])
@@ -1455,7 +1465,7 @@ def sr_headlines(state: dict, vectors: dict, ask) -> int:
     for sid in shown:
         urls = state["stories"][sid]["urls"]
         heads.setdefault(headline_of(state, vectors, urls), state["items"][headline_url(state, vectors, urls)].get("orig", ""))
-    cache = state.get("sr_heads", {})
+    cache = {ru: sr for ru, sr in state.get("sr_heads", {}).items() if sr_head(sr)}  # оборванные — перевести заново
     todo = [ru for ru in heads if ru not in cache]
     if todo:
         content = json.dumps({"heads": [{"id": f"H{k}", "ru": ru, "orig": heads[ru]} for k, ru in enumerate(todo)]},
@@ -1463,8 +1473,8 @@ def sr_headlines(state: dict, vectors: dict, ask) -> int:
         answer, _ = ask(SR_HEAD_PROMPT, content, SR_HEAD_SCHEMA)
         for h in answer["heads"]:
             k = h["id"][1:]
-            if k.isdigit() and int(k) < len(todo) and h["text"].strip():
-                cache[todo[int(k)]] = stories.clean_name(h["text"])
+            if k.isdigit() and int(k) < len(todo) and (text := sr_head(h["text"])):
+                cache[todo[int(k)]] = text
     state["sr_heads"] = {ru: cache[ru] for ru in heads if ru in cache}
     return len(todo)
 
@@ -1615,7 +1625,7 @@ SR_PAGED_MAX = 60  # сколько названий переводить за �
 def sr_paged(state: dict, vectors: dict, ask) -> int:
     """Сербские названия тем из paged, у которых их нет: тема ушла из топа до архива (07.12) или её добавила склейка.
     Тот же перевод, что у заголовков страницы (SR_HEAD_PROMPT). Возвращает, сколько перевели."""
-    todo = [sid for sid, p in state.get("paged", {}).items() if not p.get("sr") and sid in state["stories"]][:SR_PAGED_MAX]
+    todo = [sid for sid, p in state.get("paged", {}).items() if not sr_head(p.get("sr") or "") and sid in state["stories"]][:SR_PAGED_MAX]
     if not todo:
         return 0
     heads = []
@@ -1627,8 +1637,8 @@ def sr_paged(state: dict, vectors: dict, ask) -> int:
     done = 0
     for h in answer["heads"]:
         k = h["id"][1:]
-        if k.isdigit() and int(k) < len(todo) and h["text"].strip():
-            state["paged"][todo[int(k)]]["sr"] = stories.clean_name(h["text"])
+        if k.isdigit() and int(k) < len(todo) and (text := sr_head(h["text"])):
+            state["paged"][todo[int(k)]]["sr"] = text
             done += 1
     return done
 
