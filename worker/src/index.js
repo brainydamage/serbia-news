@@ -14,11 +14,14 @@
 // POST /build {state: down|up, streak, url, step} — от workflow (build.yml): три сборки подряд упали («🚨 Сборки не проходят») —
 //   пишем один раз; первая удачная после — отвечаем на то сообщение «✅ Сборки снова проходят». Id сообщения — KV "build".
 //   Бот: «/silent» — кто сейчас в списке молчащих и не открывающихся (то, что лежит в KV "feeds").
-// POST /market {items} и cron каждые 2 минуты — личный монитор Polymarket «Следующий премьер Сербии», см. market.js. Бот: «/poly», «/poly_here», «/alert», «/focus», «/order».
+// POST /market {items} и cron каждые 2 минуты — личный монитор Polymarket «Следующий премьер Сербии», см. market.js. Бот: «/poly», «/alert», «/focus», «/order».
 // POST /daily {day, rich, text, again, draft} — от сборки (daily.py): сводка за сутки в канал DAILY_CHAT_ID (@vestomat_daily; бот —
 //   админ канала с правом публикации). rich — rich message (sendRichMessage), text — простой HTML на случай, если rich не
 //   прошёл. Пока DAILY_CHAT_ID не задан — черновиком в чат жалоб. Одну сводку на день и чат отправляем один раз:
-//   сборка может прислать её снова, если её кэш пропал.
+//   сборка может прислать её снова, если её кэш пропал. short — короткая сводка для «/news» (label — день словами):
+//   KV "news"; у черновика — вторым сообщением в чат жалоб.
+//   Бот: «/news» в любом чате и в личке — короткая сводка, в группе её видит только спросивший; «/news_stats» в чате жалоб —
+//   сколько раз спрашивали (KV "news-count").
 // POST /live {id, text, theme, fact} — от сборки (live.py): срочное молнией в канал LIVE_CHAT_ID (@vestomat_live), а пока
 //   он не задан — черновиком в чат жалоб. GET /live — для сборки: прецеденты для модели — опровергнутые посты и отметки
 //   кнопками (кнопки были до 22.12). Всё — в одном ключе KV "live".
@@ -46,7 +49,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import COSTS_PAGE from "./costs.html";
-import { marketTick, marketNews, marketStatus, marketChat, bindChat, alertCommand } from "./market.js";
+import { marketTick, marketNews, marketStatus, marketChat, alertCommand } from "./market.js";
 import { paperTick, copyCommand } from "./paper.js";
 
 const ORIGINS = ["https://vestomat.rs", "http://localhost:8765"];
@@ -96,7 +99,9 @@ const GLOSSARY_PATH = "glossary.json";
 const COMMANDS_PATH = "stories-commands.json";
 const COMMANDS_KEEP = 200;  // последних команд в файле: сборка помнит, до какой дошла
 // поменять, если изменятся настройки webhook, — worker подключит его заново
-const WEBHOOK_VERSION = "2";  // 2 — и нажатия кнопок (callback_query)
+const WEBHOOK_VERSION = "3";  // 2 — и нажатия кнопок (callback_query), 3 — команда /news в меню бота
+const DAILY_CHANNEL = "vestomat_daily";
+const NEWS_COUNT_MAX = 300, NEWS_COUNT_DAYS = 60;
 const LIVE_KEPT = 120;  // записей в ключе "live": постов и несрочных тем, отмеченных и нет
 const LIVE_VERDICTS = { ok: "✓ отмечено: срочно", no: "✗ отмечено: могло подождать", miss: "отмечено: надо было" };
 const LIVE_FIX_TRIES = 3;  // сборок подряд пробуем исправить опровергнутый пост
@@ -515,7 +520,8 @@ async function stats(request, env) {
 }
 
 async function daily(request, env) {
-  const { day, text, rich, again, draft: wantDraft } = await request.json();
+  const body = await request.json();
+  const { day, text, rich, again, draft: wantDraft } = body;
   if (!/^\d{4}-\d\d-\d\d$/.test(String(day)) || typeof text !== "string" || !text) return json({ error: "bad request" }, 400);
   // draft — ручной запуск сборки (daily_day) без отметки «в канал»: черновик в чат жалоб, посмотреть оформление
   const channel = wantDraft ? "" : env.DAILY_CHAT_ID || "";
@@ -550,7 +556,51 @@ async function daily(request, env) {
   }
   const id = (await response.json()).result?.message_id;
   if (!edit) await env.REPORTS.put(key, String(id || 1), { expirationTtl: KEEP_SECONDS });
+  // пост уже вышел: сбой здесь не должен выглядеть для сборки как «не отправлено»
+  try {
+    if (channel) await saveNews(env, body, edit ? posted : id);
+    else if (body.short) await telegram(env, "sendMessage", { text: `Черновик /news\n\n${newsText(body)}`, parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+  } catch (error) {
+    console.log(`news: ${error.message}`);
+  }
   return json({ ok: true, to: where, kind, ...(edit ? { edited: true } : {}), ...(richError ? { rich_error: richError } : {}) });
+}
+
+// последняя короткая сводка — для «/news». Ручная правка поста за прошлый день свежую не затирает
+async function saveNews(env, { day, label, short }, post) {
+  if (typeof short !== "string" || !short) return;
+  const last = await env.REPORTS.get("news", "json");
+  if (last && last.day > day) return;
+  await env.REPORTS.put("news", JSON.stringify({ day, label: String(label || day), short: short.slice(0, 2000), post: Number(post) || 0 }));
+}
+
+function newsText({ label, short, post }) {
+  const link = `https://t.me/${DAILY_CHANNEL}${post > 1 ? `/${post}` : ""}`;
+  return `<b>${htmlEsc(label)}</b>\n\n${htmlEsc(short)}\n\n<a href="${link}">Полная сводка</a>`;
+}
+
+// «/news» — короткая сводка тому, кто спросил. В группе ответ — ephemeral (Bot API 10.2+): его, как и саму команду, видит только он.
+// Не вышло (бот не админ, а команда пришла обычным сообщением) — молчим: в общий чат сводку не шлём
+async function newsCommand(env, message) {
+  const last = await env.REPORTS.get("news", "json");
+  const text = last ? newsText(last) : "Сводки пока нет: она выходит каждый вечер после 20:00.";
+  const personal = message.chat.type === "private" ? {} : {
+    ephemeral_message_parameters: { receiver_user_id: message.from?.id },
+    ...(message.ephemeral_message_id ? { reply_parameters: { ephemeral_message_id: message.ephemeral_message_id } } : {}),
+  };
+  const sent = await telegram(env, "sendMessage", { chat_id: message.chat.id, text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...personal });
+  if (!sent) return;
+  // сколько раз за день спросили, без имён; после NEWS_COUNT_MAX не пишем — лимит записей KV общий со всем worker
+  const day = belgrade(Date.now()).slice(0, 10);
+  const counts = (await env.REPORTS.get("news-count", "json")) || {};
+  if ((counts[day] || 0) >= NEWS_COUNT_MAX) return;
+  counts[day] = (counts[day] || 0) + 1;
+  await env.REPORTS.put("news-count", JSON.stringify(Object.fromEntries(Object.entries(counts).sort().slice(-NEWS_COUNT_DAYS))));
+}
+
+async function newsStats(env) {
+  const counts = Object.entries((await env.REPORTS.get("news-count", "json")) || {}).sort().slice(-14);
+  return counts.length ? `Сколько раз вызвали /news:\n${counts.map(([day, n]) => `${day}: ${n}${n >= NEWS_COUNT_MAX ? "+" : ""}`).join("\n")}` : "/news ещё не вызывали";
 }
 
 // срочное от сборки (live.py) — или правка опровергнутого поста
@@ -806,7 +856,11 @@ async function ensureWebhook(env, origin) {
   const done = await telegram(env, "setWebhook", {
     url: `${origin}/telegram`, secret_token: await webhookSecret(env), allowed_updates: ["message", "callback_query"],
   });
-  if (done) await env.REPORTS.put("webhook", WEBHOOK_VERSION);
+  const command = { command: "news", description: "Главное в Сербии за день, коротко" };
+  // is_ephemeral — саму команду в группе тоже видит только тот, кто её отправил
+  const menu = done && await telegram(env, "setMyCommands", { commands: [{ ...command, is_ephemeral: true }], scope: { type: "all_group_chats" } })
+    && await telegram(env, "setMyCommands", { commands: [command], scope: { type: "all_private_chats" } });
+  if (menu) await env.REPORTS.put("webhook", WEBHOOK_VERSION);
 }
 
 // ответ Telegram всегда 200: на ошибку он стал бы присылать то же сообщение снова и снова
@@ -821,11 +875,11 @@ async function telegramUpdate(request, env) {
   }
   const message = update.message;
   if (!message?.text) return json({ ok: true });
-  // личный монитор Polymarket (market.js): «/poly_here» — из любого чата, «/poly» — ещё и из чата монитора
-  if (/^\/poly_here(@\w+)?$/i.test(message.text.trim())) {
-    await bindChat(env, telegram, message);
+  if (/^\/news(@vestomat_reports_bot)?$/i.test(message.text.trim())) {
+    await newsCommand(env, message);
     return json({ ok: true });
   }
+  // личный монитор Polymarket (market.js): его команды — ещё и из чата монитора
   const here = String(message.chat?.id);
   const marketCommand = /^\/(poly|alerts?|unalert|focus|unfocus|orders?|unorder|wallet|copy|copies|uncopy)(@\w+)?(\s|$)/i.test(message.text.trim());
   const pollChat = marketCommand && here === String(await marketChat(env));
@@ -833,6 +887,10 @@ async function telegramUpdate(request, env) {
   const reply = text => telegram(env, "sendMessage", { text, reply_parameters: { message_id: message.message_id } });
   if (message.reply_to_message && await liveReason(env, message)) return json({ ok: true });
 
+  if (/^\/news_stats(@\w+)?$/i.test(message.text.trim())) {
+    await reply(await newsStats(env));
+    return json({ ok: true });
+  }
   if (/^\/silent(@\w+)?$/i.test(message.text.trim())) {
     await reply(await feedsList(env));
     return json({ ok: true });

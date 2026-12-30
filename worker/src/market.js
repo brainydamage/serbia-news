@@ -14,13 +14,13 @@
 //   сделки бумажной копии игрока (📝, /copy — paper.js, свой cron).
 // POST /market {items: [{url, source, title, ru, date, mentions, selection, story}]} — от сборки (build.py, market_news.py)
 //   после разбора тем: story — тема сайта, по ней пересказы одной новости склеиваются.
-// Бот: «/poly» — цены кандидатов и что держат игроки из списка; «/poly_here» в любом чате с ботом — слать монитор туда;
+// Бот: «/poly» — цены кандидатов и что держат игроки из списка;
 //   «/alert Фриц < 12» — 🔔 один раз, когда цена «Да» кандидата дойдёт до порога (см. alertCommand), KV "market_alerts";
 //   «/focus Гашич 10» — ⭐ свой кандидат (10 — цена входа, ¢): скачки от FOCUS_JUMP сразу, новости о нём — в сводке;
 //   KV "market_focus" и "market_focus_news" (новости к скачку);
 //   «/order Гашич купить 9 280» — 📌 своя лимитная заявка: цена подошла близко, исполнилась, пропала из стакана (см. watchOrder),
 //   KV "market_orders"; «/wallet 0x…» — свой кошелёк, по его сделкам видно исполнение, KV "market_wallet".
-// Куда: MARKET_CHAT_ID, без него — чат, где сказали «/poly_here» (KV "market_chat"); пока такого нет, монитор молчит, только
+// Куда: MARKET_CHAT_ID, без него — чат из KV "market_chat" (привязан командой «/poly_here», её убрали 30.12); пока такого нет, монитор молчит, только
 // запоминает увиденное — чат жалоб не засоряем. Состояние — KV "market": какие сделки уже видели, когда была последняя
 // тревога о цене своего кандидата, уровни кандидатов (levels), прошлая сводка (digest), известные кандидаты. Новости для
 // сводки — KV "market_digest_news", объявленные темы — "market_stories". Пишем в KV, только когда что-то поменялось:
@@ -137,21 +137,6 @@ async function serial(items, fn) {
 
 export async function marketChat(env) {
   return env.MARKET_CHAT_ID || (await env.REPORTS.get("market_chat")) || "";
-}
-
-// «/poly_here»: монитор — в этот чат. Сказать может только участник чата жалоб (или он сам, если чат жалоб — личка с ботом):
-// иначе любой, кто добавит бота к себе, увёл бы уведомления
-export async function bindChat(env, telegram, message) {
-  const user = String(message.from?.id || "");
-  let allowed = user && user === String(env.TELEGRAM_CHAT_ID);
-  if (!allowed && user) {
-    const member = await telegram(env, "getChatMember", { chat_id: env.TELEGRAM_CHAT_ID, user_id: Number(user) });
-    allowed = ["creator", "administrator", "member"].includes(member?.status);
-  }
-  const reply = text => telegram(env, "sendMessage", { chat_id: message.chat.id, text, reply_parameters: { message_id: message.message_id } });
-  if (!allowed) return reply("Нет доступа");
-  await env.REPORTS.put("market_chat", String(message.chat.id));
-  return reply("Монитор Polymarket «Следующий премьер Сербии» теперь пишет сюда. /poly — цены и позиции игроков.");
 }
 
 // silent — без звука (сводка)

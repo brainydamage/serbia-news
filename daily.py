@@ -107,6 +107,27 @@ MODEL = "claude-sonnet-5-6"
 PRICE = (2.0, 10.0)  # вход / выход за 1M токенов, $
 EFFORT = "medium"
 
+# Короткая сводка: 2–4 предложения для команды бота «/news» (worker/): её видит только тот, кто спросил. Пишет Opus — раз в
+# день по готовым текстам тем (what), сам новостей не ищет: ≈3–5 центов. Примеры — пробы, которые выбрал редактор сайта
+SHORT_MODEL = "claude-opus-5-6"
+SHORT_PRICE = (4.0, 20.0)
+SHORT_LIMIT = 700  # знаков; длиннее — лишние предложения с конца прочь
+SHORT_PROMPT = """Ты пересказываешь главные новости Сербии за день в чате русскоязычных белградцев — как человек, который весь день читал новости и коротко рассказывает своим.
+Вход — JSON: темы дня по важности: name — название, what — что произошло.
+Напиши 2–4 предложения, до 500 знаков: только самое важное, обычно две-три темы, остальные пропусти. Не перечисляй всё подряд.
+
+Стиль: сухо, коротко, разговорно. Всё строчными буквами, и имена тоже; аббревиатуры латиницей — как во входе. Сначала факт, потом, если просится, короткая шпилька — не больше одной-двух на весь текст. Без мата, эмодзи, хэштегов, приветствий, заголовков и выводов в конце. Не старайся быть смешным: не просится — пиши просто.
+Если новость о погибших, раненых, болезни или чужой беде — никаких шуток во всём предложении о ней, спокойно и по-человечески.
+
+Факты — только из входа: каждое число, имя, причина и действие. Ничего не добавляй и не объясняй от себя, цитат не придумывай. Шутить можно над тем, что произошло, но шутка не должна звучать как новый факт. Обвинение остаётся обвинением: «подозревают», «требуют», а не «виноват». Человек, далёкий от сербской политики, должен понять, о чём речь.
+
+Примеры стиля (факты из них не бери):
+<пример>итак, у сербии новый президент: радомир саичич, 84,75%. явка, правда, 33%, то есть две трети страны решили не вставать с дивана. поздравили уже все: зеленский, китай, патриарх и даже вулин (этот не удержался и назвал явку унизительно низкой)</пример>
+<пример>в скупштине считали экспо: потратили уже 1,37 млрд евро, а отменить будет стоить от 69 до 90+ млн. малый, который там за главного, на заседание не пришёл. студенты требуют распустить биа и открыть досье, а снс требует уволить весь совет REM за цензуру (да, та самая снс)</пример>
+<пример>в бариче начали выплачивать помощь после взрыва: по 242 840 динаров, пока на 262 домохозяйства. и там же объявился мошенник: представляется красным крестом, обещает 12 000 евро и просит 500 вперёд. если у вас там есть знакомые, предупредите</пример>"""
+SHORT_SCHEMA = {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"],
+                "additionalProperties": False}
+
 
 def _when(it: dict) -> str:
     return it.get("published", it["seen"])
@@ -363,6 +384,35 @@ def compose(state: dict, vectors: dict, picked: list, day: str) -> str:
     return "\n\n".join([head, *blocks, foot])
 
 
+def short_of(picked: list, state: dict, spend) -> str:
+    """Короткая сводка (SHORT_PROMPT) по темам поста. Предложение с числом, которого нет во входе, — прочь (как check_facts).
+    Модель не ответила или остановлена предохранителем — что произошло в двух главных темах, как в посте."""
+    themes = [{"name": name_of(state, sid, urls), "what": t.get("what", "").strip()} for (sid, urls), t in picked]
+    plain = " ".join([t["what"] for t in themes if t["what"]][:2])
+    if not plain or not getattr(spend, "allowed", lambda _: True)("сводка"):
+        return plain
+    try:
+        import anthropic
+
+        content = json.dumps(themes, ensure_ascii=False)
+        answer, usage = stories.ask_model(anthropic.Anthropic(max_retries=translate.API_RETRIES), SHORT_PROMPT, content,
+                                          SHORT_SCHEMA, EFFORT, SHORT_MODEL, SHORT_PRICE)
+        spend("сводка", usage)
+    except Exception as exc:  # noqa: BLE001 — пост в канал важнее
+        print(f"Сводка дня: короткая не написана — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
+        return plain
+    source = set(numbers(content))
+    keep, dropped = [], []
+    for sentence in re.split(r"(?<=[.!?])\s+", answer["text"].strip()):
+        (keep if all(d in source for d in numbers(sentence)) else dropped).append(sentence)
+    if dropped:
+        print(f"Сводка дня: короткая — вычеркнуто, чисел нет во входе: {dropped}", file=sys.stderr)
+    while len(keep) > 1 and len(" ".join(keep)) > SHORT_LIMIT:
+        keep.pop()
+    print(f"Сводка дня: короткая, ≈ ${usage['usd']:.3f}: {' '.join(keep)}", file=sys.stderr)
+    return " ".join(keep) or plain
+
+
 def visible_len(text: str) -> int:
     """Длина текста, как её считает Telegram: без тегов, сущности — одним знаком."""
     import re
@@ -432,10 +482,12 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
     today["text"] = compose(state, vectors, picked, day)
     today["rich"] = compose_rich(state, vectors, picked, more, day)
     today["themes"] = [sid for (sid, _), _ in picked]
+    if not today.get("short") or reask:
+        today["short"] = short_of(picked, state, spend)
     # ручной запуск — черновиком в чат жалоб, если не отмечено «в канал» (DAILY_TO=channel): тогда worker правит
     # уже опубликованный пост, а не шлёт второй
     reply = translate.reports_api({"day": day, "text": today["text"], "rich": today["rich"], "again": forced,
-                                   "draft": draft}, "daily")
+                                   "draft": draft, "short": today["short"], "label": date_of(day)}, "daily")
     if reply and reply.get("ok"):
         today["sent"] = now
         today["to"] = reply.get("to")
