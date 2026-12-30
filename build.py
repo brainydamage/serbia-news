@@ -1078,7 +1078,7 @@ def main() -> int:
     OUT_DIR.mkdir(exist_ok=True)
     DATA_FILE.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
     write_pages(data)
-    # сюжеты — теневой режим: скрытая страница site/plot/, на главной их пока нет. Ошибка не роняет сборку
+    # темы: страницы /sr/plot/ и /ru/plot/, themes.json для главной, архив, Daily и Live. Ошибка не роняет сборку
     try:
         import stories_live
     except ImportError as exc:

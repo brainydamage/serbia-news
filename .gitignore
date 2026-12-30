@@ -3,7 +3,10 @@ cache/
 .venv/
 __pycache__/
 .DS_Store
+.idea/
+.vscode/
 .claude/
+.env
 NOTES.md
 audit_terms.json
 
@@ -14,3 +17,6 @@ worker/node_modules/
 
 # архив тем — ветка arhiv, в сборке её checkout (build.yml)
 arhiv/
+
+# аватары Telegram-каналов — исходники, на сайте не нужны
+/vestomat-*avatar*.png
