@@ -21,7 +21,7 @@
 //   сборка может прислать её снова, если её кэш пропал. short — короткая сводка для «/news» (label — день словами):
 //   KV "news"; у черновика — вторым сообщением в чат жалоб.
 //   Бот: «/news» в любом чате и в личке — короткая сводка, в группе её видит только спросивший; «/news_stats» в чате жалоб —
-//   сколько раз спрашивали (KV "news-count").
+//   клики и люди без имён: u1, u2… (KV "nu:<хэш>").
 // POST /live {id, text, theme, fact} — от сборки (live.py): срочное молнией в канал LIVE_CHAT_ID (@vestomat_live), а пока
 //   он не задан — черновиком в чат жалоб. GET /live — для сборки: прецеденты для модели — опровергнутые посты и отметки
 //   кнопками (кнопки были до 22.12). Всё — в одном ключе KV "live".
@@ -101,7 +101,7 @@ const COMMANDS_KEEP = 200;  // последних команд в файле: с
 // поменять, если изменятся настройки webhook, — worker подключит его заново
 const WEBHOOK_VERSION = "3";  // 2 — и нажатия кнопок (callback_query), 3 — команда /news в меню бота
 const DAILY_CHANNEL = "vestomat_daily";
-const NEWS_COUNT_MAX = 300, NEWS_COUNT_DAYS = 60;
+const NEWS_CLICKS_MAX = 300, NEWS_USER_CLICKS_MAX = 50, NEWS_DAYS_KEPT = 60, NEWS_REGULAR_DAYS = 3;
 const LIVE_KEPT = 120;  // записей в ключе "live": постов и несрочных тем, отмеченных и нет
 const LIVE_VERDICTS = { ok: "✓ отмечено: срочно", no: "✗ отмечено: могло подождать", miss: "отмечено: надо было" };
 const LIVE_FIX_TRIES = 3;  // сборок подряд пробуем исправить опровергнутый пост
@@ -592,17 +592,74 @@ async function newsCommand(env, message) {
   };
   const sent = await telegram(env, "sendMessage", { chat_id: message.chat.id, text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...personal });
   if (!sent) return;
-  // сколько раз за день спросили, без имён; после NEWS_COUNT_MAX не пишем — лимит записей KV общий со всем worker
-  const day = belgrade(Date.now()).slice(0, 10);
-  const counts = (await env.REPORTS.get("news-count", "json")) || {};
-  if ((counts[day] || 0) >= NEWS_COUNT_MAX) return;
-  counts[day] = (counts[day] || 0) + 1;
-  await env.REPORTS.put("news-count", JSON.stringify(Object.fromEntries(Object.entries(counts).sort().slice(-NEWS_COUNT_DAYS))));
+  // счёт не должен ронять ответ: на ошибку Telegram прислал бы команду ещё раз
+  try {
+    if (message.from?.id) await countNews(env, message.from.id);
+  } catch (error) {
+    console.log(`news count: ${error.message}`);
+  }
 }
 
+const newsDay = time => belgrade(time).slice(2, 10).replaceAll("-", "");
+
+// Кто и сколько раз вызвал «/news» — без имён и id: ключ "nu:<хэш id с токеном бота>", счёт — в метаданных ключа, их отдаёт list
+// (у каждого свой ключ, чтобы одновременные вызовы не затирали друг друга). first — первый вызов, days — клики по дням,
+// total и active — клики и дни за всё время. Больше NEWS_CLICKS_MAX за день не пишем: лимит записей KV общий со всем worker.
+// Сменится токен бота — все станут новыми
+async function countNews(env, id) {
+  const key = `nu:${await sha1(`news:${env.TELEGRAM_TOKEN}:${id}`)}`;
+  const now = Date.now(), day = newsDay(now);
+  const user = (await env.REPORTS.getWithMetadata(key)).metadata || { first: now, days: {}, total: 0, active: 0 };
+  if ((user.days[day] || 0) >= NEWS_USER_CLICKS_MAX) return;
+  if ((await newsUsers(env)).reduce((sum, u) => sum + (u.days[day] || 0), 0) >= NEWS_CLICKS_MAX) return;
+  if (!user.days[day]) user.active++;
+  user.days[day] = (user.days[day] || 0) + 1;
+  user.total++;
+  for (const old of Object.keys(user.days).sort().slice(0, -NEWS_DAYS_KEPT)) delete user.days[old];
+  await env.REPORTS.put(key, "", { metadata: user });
+}
+
+// по порядку первого вызова: номер u1, u2… у человека не меняется
+async function newsUsers(env) {
+  const users = [];
+  let cursor;
+  do {
+    const page = await env.REPORTS.list({ prefix: "nu:", cursor });
+    users.push(...page.keys.map(k => k.metadata).filter(Boolean));
+    cursor = page.list_complete ? null : page.cursor;
+  } while (cursor);
+  return users.sort((a, b) => a.first - b.first).map((user, i) => ({ ...user, name: `u${i + 1}` }));
+}
+
+const countOf = (n, one, few, many) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? one : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? few : many}`;
+
 async function newsStats(env) {
-  const counts = Object.entries((await env.REPORTS.get("news-count", "json")) || {}).sort().slice(-14);
-  return counts.length ? `Сколько раз вызвали /news:\n${counts.map(([day, n]) => `${day}: ${n}${n >= NEWS_COUNT_MAX ? "+" : ""}`).join("\n")}` : "/news ещё не вызывали";
+  const users = await newsUsers(env);
+  if (!users.length) return "/news ещё не вызывали";
+  const clicks = n => countOf(n, "клик", "клика", "кликов"), people = n => countOf(n, "юзер", "юзера", "юзеров"), days = n => countOf(n, "день", "дня", "дней");
+  const nice = day => `${day.slice(4)}.${day.slice(2, 4)}`;
+  const last = n => [...Array(n).keys()].map(i => newsDay(Date.now() - i * 86400e3));
+  const inDays = (user, list) => list.reduce((sum, day) => sum + (user.days[day] || 0), 0);
+  const activeDays = (user, list) => list.filter(day => user.days[day]).length;
+  const period = list => {
+    const came = users.filter(u => inDays(u, list));
+    const fresh = came.filter(u => list.includes(newsDay(u.first))).length;
+    return `${clicks(came.reduce((sum, u) => sum + inDays(u, list), 0))}, ${people(came.length)}${fresh ? ` (новых ${fresh})` : ""}`;
+  };
+  const month = last(30), since = newsDay(users[0].first);
+  const regular = users.filter(u => activeDays(u, month) >= NEWS_REGULAR_DAYS);
+  const top = [...users].sort((a, b) => b.active - a.active || b.total - a.total).slice(0, 20);
+  return [
+    `/news с ${nice(since)}: ${clicks(users.reduce((sum, u) => sum + u.total, 0))}, ${people(users.length)}`,
+    `7 дней: ${period(last(7))}`,
+    `30 дней: ${period(month)}`,
+    `Возвращались в другой день: ${users.filter(u => u.active > 1).length} из ${users.length}`,
+    `Постоянные (${NEWS_REGULAR_DAYS}+ дня за 30): ${regular.length}`,
+    "", "По дням:",
+    ...last(14).filter(day => day >= since).map(day => `${nice(day)}: ${period([day])}`),
+    "", users.length > top.length ? `Самые частые ${top.length}:` : "По юзерам:",
+    ...top.map(u => `${u.name}: ${clicks(u.total)}, ${days(u.active)}, последний ${nice(Object.keys(u.days).sort().at(-1))}`),
+  ].join("\n");
 }
 
 // срочное от сборки (live.py) — или правка опровергнутого поста
