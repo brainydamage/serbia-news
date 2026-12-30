@@ -21,6 +21,7 @@
     {"sr": "Privredni sud", "ru": "Коммерческий суд"},
     {"sr": "javni tužilac", "ru": "прокурор"},
     {"sr": "sudija za istragu", "ru": "следственный судья"},
+    {"sr": "pritvor", "ru": "содержание под стражей", "note": "«određen pritvor do 30 dana» → «взят под стражу на срок до 30 дней»; «tužilaštvo traži (određivanje) pritvor(a)» → «прокуратура требует взять под стражу»; «u pritvoru» → «под стражей»; «produžen pritvor» → «срок содержания под стражей продлён»; «ukinut pritvor» → «освобождён из-под стражи»; не «определён срок содержания», не «определён арест»; kućni pritvor — «домашний арест»"},
     {"sr": "MUP", "ru": "МВД"},
     {"sr": "Uprava kriminalističke policije", "ru": "Управление криминальной полиции"},
     {"sr": "Posebno odeljenje za suzbijanje korupcije", "ru": "Специальный отдел по борьбе с коррупцией"},
