@@ -169,6 +169,8 @@ export default {
     if (pathname === "/stories" && request.method === "POST") return storyResults(request, env);
     if (pathname === "/texts" && request.method === "POST") return saveTexts(request, env);
     if (pathname === "/daily" && request.method === "POST") return daily(request, env);
+    // примеры тона для короткой сводки — сообщения редактора из чата: репозиторий публичный, поэтому они в KV "news-style"
+    if (pathname === "/daily" && request.method === "GET") return json({ examples: (await env.REPORTS.get("news-style", "json")) || [] });
     if (pathname === "/live" && request.method === "GET") {
       const live = (await env.REPORTS.get("live", "json")) || { items: [] };
       return json({ feedback: live.items.filter(i => i.verdict || i.refuted) });

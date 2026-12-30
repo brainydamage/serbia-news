@@ -386,6 +386,18 @@ def compose(state: dict, vectors: dict, picked: list, day: str) -> str:
     return "\n\n".join([head, *blocks, foot])
 
 
+def short_prompt() -> str:
+    """SHORT_PROMPT и примеры тона из worker (KV "news-style", GET /daily). Они закрытые: репозиторий и логи сборки
+    публичные, поэтому сами примеры не печатаем — только сколько их. Не пришли — хватит примеров в промпте."""
+    examples = [e for e in ((translate.reports_api(None, "daily") or {}).get("examples") or []) if isinstance(e, str)]
+    print(f"Сводка дня: примеров тона — {len(examples)}", file=sys.stderr)
+    if not examples:
+        return SHORT_PROMPT
+    return (SHORT_PROMPT + "\n\nТак автор пишет в чате сам. Возьми отсюда голос: длину фраз, сухость, как устроена шпилька. "
+            "Темы, факты, имена и сами шутки не бери и не цитируй:\n"
+            + "\n".join(f"<сообщение>{e}</сообщение>" for e in examples))
+
+
 def short_of(picked: list, state: dict, spend) -> str:
     """Короткая сводка (SHORT_PROMPT) по темам поста. Предложение с числом или статусом (SHORT_STATUS), которых нет во входе, — прочь (как check_facts).
     Модель не ответила или остановлена предохранителем — что произошло в двух главных темах, как в посте."""
@@ -397,7 +409,7 @@ def short_of(picked: list, state: dict, spend) -> str:
         import anthropic
 
         content = json.dumps(themes, ensure_ascii=False)
-        answer, usage = stories.ask_model(anthropic.Anthropic(max_retries=translate.API_RETRIES), SHORT_PROMPT, content,
+        answer, usage = stories.ask_model(anthropic.Anthropic(max_retries=translate.API_RETRIES), short_prompt(), content,
                                           SHORT_SCHEMA, EFFORT, SHORT_MODEL, SHORT_PRICE)
         spend("сводка", usage)
     except Exception as exc:  # noqa: BLE001 — пост в канал важнее
