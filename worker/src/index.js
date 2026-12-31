@@ -14,7 +14,6 @@
 // POST /build {state: down|up, streak, url, step} — от workflow (build.yml): три сборки подряд упали («🚨 Сборки не проходят») —
 //   пишем один раз; первая удачная после — отвечаем на то сообщение «✅ Сборки снова проходят». Id сообщения — KV "build".
 //   Бот: «/silent» — кто сейчас в списке молчащих и не открывающихся (то, что лежит в KV "feeds").
-// POST /market {items} и cron каждые 2 минуты — личный монитор Polymarket «Следующий премьер Сербии», см. market.js. Бот: «/poly», «/alert», «/focus», «/order».
 // POST /daily {day, rich, text, again, draft} — от сборки (daily.py): сводка за сутки в канал DAILY_CHAT_ID (@vestomat_daily; бот —
 //   админ канала с правом публикации). rich — rich message (sendRichMessage), text — простой HTML на случай, если rich не
 //   прошёл. Пока DAILY_CHAT_ID не задан — черновиком в чат жалоб. Одну сводку на день и чат отправляем один раз:
@@ -49,8 +48,6 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import COSTS_PAGE from "./costs.html";
-import { marketTick, marketNews, marketStatus, marketChat, alertCommand } from "./market.js";
-import { paperTick, copyCommand } from "./paper.js";
 
 const ORIGINS = ["https://vestomat.rs", "http://localhost:8765"];
 const DATA_URL = "https://vestomat.rs/data.json";
@@ -122,10 +119,6 @@ const GLOSSARY_HELP = [
   "", "/silent — какие ленты сейчас числятся молчащими или не открываются",
 ].join("\n");
 
-// cron монитора (market.js) — первый в wrangler.toml; любой другой — бумажная копия (paper.js). Не наоборот: новый cron
-// Cloudflare включает не сразу, и старое расписание копии ещё минуты запускается — монитор от этого не должен дублироваться
-const MARKET_CRON = "*/2 * * * *";
-
 export default {
   async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
@@ -176,21 +169,7 @@ export default {
       return json({ feedback: live.items.filter(i => i.verdict || i.refuted) });
     }
     if (pathname === "/live" && request.method === "POST") return livePost(request, env);
-    if (pathname === "/market" && request.method === "POST") {
-      if (!authorized(request, env.REPORTS_TOKEN)) return json({ error: "unauthorized" }, 401);
-      return json(await marketNews(request, env, telegram));
-    }
     return json({ error: "not found" }, 404);
-  },
-
-  // монитор Polymarket «Следующий премьер Сербии» (market.js) и бумажная копия игрока (paper.js): cron в wrangler.toml.
-  // У каждого cron свой запуск — и свой лимит в 50 запросов наружу: монитор его почти выбирает, копии нужен свой
-  async scheduled(controller, env, ctx) {
-    if (controller.cron !== MARKET_CRON) {
-      ctx.waitUntil(paperTick(env, telegram).catch(error => console.log("paper tick:", error.message)));
-      return;
-    }
-    ctx.waitUntil(marketTick(env, telegram).catch(error => console.log("market tick:", error.message)));
   },
 };
 
@@ -938,11 +917,7 @@ async function telegramUpdate(request, env) {
     await newsCommand(env, message);
     return json({ ok: true });
   }
-  // личный монитор Polymarket (market.js): его команды — ещё и из чата монитора
-  const here = String(message.chat?.id);
-  const marketCommand = /^\/(poly|alerts?|unalert|focus|unfocus|orders?|unorder|wallet|copy|copies|uncopy)(@\w+)?(\s|$)/i.test(message.text.trim());
-  const pollChat = marketCommand && here === String(await marketChat(env));
-  if (here !== String(env.TELEGRAM_CHAT_ID) && !pollChat) return json({ ok: true });
+  if (String(message.chat?.id) !== String(env.TELEGRAM_CHAT_ID)) return json({ ok: true });
   const reply = text => telegram(env, "sendMessage", { text, reply_parameters: { message_id: message.message_id } });
   if (message.reply_to_message && await liveReason(env, message)) return json({ ok: true });
 
@@ -954,39 +929,6 @@ async function telegramUpdate(request, env) {
     await reply(await feedsList(env));
     return json({ ok: true });
   }
-  if (/^\/poly(@\w+)?$/i.test(message.text.trim())) {
-    let text;
-    try {
-      text = await marketStatus(env);
-    } catch (error) {
-      text = `Polymarket не ответил: ${error.message}`;
-    }
-    await telegram(env, "sendMessage", { chat_id: message.chat.id, text: text.slice(0, 4000), parse_mode: "HTML",
-      link_preview_options: { is_disabled: true }, reply_parameters: { message_id: message.message_id } });
-    return json({ ok: true });
-  }
-  if (/^\/(copy|copies|uncopy)(@\w+)?(\s|$)/i.test(message.text.trim())) {
-    let text;
-    try {
-      text = await copyCommand(env, message.text);
-    } catch (error) {
-      text = `Не получилось: ${error.message}`;
-    }
-    if (text) await telegram(env, "sendMessage", { chat_id: message.chat.id, text: text.slice(0, 4000), parse_mode: "HTML",
-      link_preview_options: { is_disabled: true }, reply_parameters: { message_id: message.message_id } });
-    return json({ ok: true });
-  }
-  if (marketCommand) {
-    let text;
-    try {
-      text = await alertCommand(env, message.text);
-    } catch (error) {
-      text = `Не получилось: ${error.message}`;
-    }
-    if (text) await telegram(env, "sendMessage", { chat_id: message.chat.id, text: text.slice(0, 4000), reply_parameters: { message_id: message.message_id } });
-    return json({ ok: true });
-  }
-
   const lines = message.text.split("\n").map(l => l.trim()).filter(Boolean);
   const commands = lines.map(storyCommand);
   if (commands.some(Boolean)) {

@@ -54,6 +54,7 @@ or if one of them fails, the site is still built.
 | `daily.py` | the digest: up to five themes of the day, with a table of how each side covered them |
 | `live.py` | urgent news: a theme picked up by 8+ outlets from 3+ sides within an hour, if Claude finds it urgent; later refutations are posted as corrections |
 | `budget.py` | daily spending limits, in total and per step |
+| `news_hook.py` | optional: posts each build's new items as JSON to an outside address |
 | `sources.json`, `regions.json` | sections and feeds; mini-maps for the regional cards |
 | `stories-commands.json` | the editor's corrections to themes, written by the bot |
 | `static/` | icons, service worker, 404 page |
@@ -63,9 +64,6 @@ or if one of them fails, the site is still built.
 Run by hand, not part of the build: `icons.py`, `og.py`, `regions.py` (images and maps), `costs.py` (spending),
 `audit_names.py`, `audit_terms.py` (translation checks), `snapshot.py`, `stories_gold.py`, `stories_replay.py`,
 `stories_fragments.py` (measuring how well themes are grouped).
-
-`market_news.py` and `market.js`, `paper.js`, `milestones.js` in the worker are a personal prediction-market monitor,
-unrelated to the site.
 
 Code comments and commit messages are mostly in Russian.
 

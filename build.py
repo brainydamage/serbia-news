@@ -1087,10 +1087,9 @@ def main() -> int:
         stories_live.safe_run(archive, {s["id"]: s["title_ru"] for s in config["sections"]})
     import budget
     budget.report()
-    # личный монитор Polymarket (worker/src/market.js): новые новости о выборе премьера и кандидатах — после сюжетов, чтобы
-    # у каждой была тема: по ней монитор склеивает пересказы одной истории (с 09.12; до того слал каждый пересказ)
-    import market_news
-    market_news.send(archive, started)
+    # новые новости — внешнему получателю, если он задан; после сюжетов, чтобы у каждой была тема
+    import news_hook
+    news_hook.send(archive, started)
 
     # раздел, который прячется сам («hide_stale_hours»; до 30.11.2026 так прятался Reddit, сейчас таких нет), сторож не
     # трогает: что его ленты не открываются, уже видно по сайту, а 30.11 бот слал про Reddit по сообщению на сабреддит.

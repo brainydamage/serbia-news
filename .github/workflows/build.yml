@@ -129,6 +129,9 @@ jobs:
           # жалобы на перевод (worker/): адрес — переменная репозитория, пароль — секрет
           REPORTS_URL: ${{ vars.REPORTS_URL }}
           REPORTS_TOKEN: ${{ secrets.REPORTS_TOKEN }}
+          # новости сборки внешнему получателю (news_hook.py); не заданы — шаг пропускается
+          NEWS_HOOK_URL: ${{ secrets.NEWS_HOOK_URL }}
+          NEWS_HOOK_TOKEN: ${{ secrets.NEWS_HOOK_TOKEN }}
           FASTEMBED_CACHE_PATH: cache/fastembed
           DAILY_DAY: ${{ inputs.daily_day }}
           DAILY_TO: ${{ inputs.daily_to }}
