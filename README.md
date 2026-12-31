@@ -25,24 +25,10 @@ digest, and [@vestomat_live](https://t.me/vestomat_live), urgent news only.
 The site is static: there is no server and no database behind it. A Python script rebuilds it every 15 minutes in GitHub
 Actions and publishes it to GitHub Pages. A small Cloudflare Worker does what a static site cannot.
 
-```mermaid
-flowchart LR
-    cron["cron-job.org<br/>every 15 min"] -.-> build
-    push["push to main<br/>code, editor's fixes<br/>sent through the bot"] -.-> build
-    media["News outlets<br/>feeds and articles"] --> build
-    build["<b>Build</b><br/>GitHub Actions, Python<br/>+ Claude API"]
-    build <--> cache[("Actions cache<br/>translations, themes")]
-    build <--> archive[("arhiv branch<br/>past themes")]
-    build --> pages["<b>Site</b><br/>GitHub Pages"]
-    build <--> worker["<b>Worker</b><br/>Cloudflare + KV<br/>+ Claude API"]
-    pages -- "data.json" --> worker
-    pages --> reader(["Readers<br/>and editor"])
-    worker <-- "descriptions, reports" --> reader
-    worker <--> telegram["<b>Telegram</b><br/>Daily, Live, bot"]
-    telegram <--> reader
-```
+![Architecture: feeds go into the build, which publishes the site and talks to the worker; the worker serves readers and Telegram](docs/architecture.svg)
 
-Dotted arrows start a build, solid ones carry data.
+Dotted arrows start a build, solid ones carry data. The diagram's source is
+[`docs/architecture.mmd`](docs/architecture.mmd).
 
 One build, step by step:
 

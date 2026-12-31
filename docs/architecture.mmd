@@ -1,0 +1,34 @@
+---
+config:
+  themeCSS: ".edgeLabel rect, .edgeLabel .background { opacity: 1 !important; fill: #fff !important; }"
+  theme: default
+  themeVariables:
+    fontFamily: Arial
+    edgeLabelBackground: "#ffffff"
+  htmlLabels: false
+  flowchart:
+    htmlLabels: false
+    nodeSpacing: 28
+    rankSpacing: 36
+    wrappingWidth: 260
+---
+%% Source of architecture.svg. After an edit, regenerate it from the repository root:
+%% npx -y @mermaid-js/mermaid-cli@11 -i docs/architecture.mmd -o docs/architecture.svg -b white
+flowchart LR
+    cron["cron-job.org<br/>every 15 min"] -.-> build
+    push["push to main<br/>code, editor's fixes<br/>sent through the bot"] -.-> build
+    media["News outlets<br/>feeds and articles"] --> build
+    build["`**Build**
+GitHub Actions, Python<br/>+ Claude API`"]
+    build <--> cache[("Actions cache<br/>translations, themes")]
+    build <--> archive[("arhiv branch<br/>past themes")]
+    build --> pages["`**Site**
+GitHub Pages`"]
+    build <--> worker["`**Worker**
+Cloudflare + KV<br/>+ Claude API`"]
+    pages -- "data.json" --> worker
+    pages --> reader(["Readers<br/>and editor"])
+    worker <-- "descriptions, reports" --> reader
+    worker <--> telegram["`**Telegram**
+Daily, Live, bot`"]
+    telegram <--> reader
