@@ -1,0 +1,6 @@
+# тесты: python -m pytest. fastembed (модель ~2 ГБ) не нужен — вместо него в тестах заглушка
+-r requirements.txt
+numpy>=2,<3
+Pillow>=10,<13
+pytest>=8,<10
+freezegun>=1.5,<2

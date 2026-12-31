@@ -109,6 +109,18 @@ downloaded on first use). Without them the build runs without those features.
 On GitHub the build uses the secrets `ANTHROPIC_API_KEY` and `REPORTS_TOKEN` and the variable `REPORTS_URL` (the worker's
 address). The worker's own secrets are listed in `worker/wrangler.toml`; it is deployed by hand with `wrangler deploy`.
 
+## Tests
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest
+npm test --prefix worker
+```
+
+They use no network, no API key and no embedding model: feeds are made up, Claude and the vectors are stubbed. Among them
+are two full builds in a row, the second with almost all feeds down. GitHub Actions runs the tests once per commit before
+building; if they fail, the site stays as it was. The worker tests need Node 22.15+ and no `npm install`.
+
 ## Credits
 
 The idea and the concept come from [infomate.club](https://infomate.club), a project of [Vas3k.Club](https://vas3k.club)

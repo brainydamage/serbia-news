@@ -2,6 +2,7 @@
   "name": "vestomat-reports",
   "private": true,
   "type": "module",
+  "scripts": { "test": "node --test \"test/*.test.js\"" },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0"
   }

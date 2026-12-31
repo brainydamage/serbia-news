@@ -67,6 +67,37 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
 
+      # тесты — один раз на коммит, до сборки: не прошли — сайт остаётся прежним. Итог помним по коммиту, а не проверяем
+      # только пуши: очередь (concurrency) может заменить сборку пуша плановой, и она выложила бы непроверенный код.
+      # Библиотеки тестов — в своём окружении, чтобы не менять версии у самой сборки
+      - name: Tested already?
+        id: tested
+        uses: actions/cache/restore@v4
+        with:
+          path: .tested
+          key: tested-${{ github.sha }}
+
+      - uses: actions/setup-node@v7
+        if: steps.tested.outputs.cache-hit != 'true'
+        with:
+          node-version: 24
+
+      - name: Tests
+        if: steps.tested.outputs.cache-hit != 'true'
+        run: |
+          python -m venv "$RUNNER_TEMP/tests"
+          "$RUNNER_TEMP/tests/bin/pip" install -q -r requirements-dev.txt
+          "$RUNNER_TEMP/tests/bin/python" -m pytest -q -p no:cacheprovider
+          npm test --prefix worker
+          date -u > .tested
+
+      - name: Remember tested commit
+        if: steps.tested.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .tested
+          key: tested-${{ github.sha }}
+
       - run: pip install -r requirements.txt
 
       - run: pip install -r requirements-stories.txt
