@@ -120,6 +120,11 @@ The code here is written from scratch, but this site would not exist without the
 Map outlines: [geoBoundaries](https://www.geoboundaries.org), based on OpenStreetMap data (ODbL). Font:
 [Nunito](https://fonts.google.com/specimen/Nunito) (SIL Open Font License). Outlet icons belong to the outlets.
 
+## License
+
+The code is under the [MIT License](LICENSE). It does not cover the outlets' headlines, texts and icons, the font or the
+map data: those stay under their own terms.
+
 ---
 
 ## По-русски
@@ -140,4 +145,4 @@ Map outlines: [geoBoundaries](https://www.geoboundaries.org), based on OpenStree
 Из тех же данных выходят два Telegram-канала: [@vestomat_daily](https://t.me/vestomat_daily) — сводка вечером,
 [@vestomat_live](https://t.me/vestomat_live) — только срочное.
 
-Как устроено и как запустить — в английской части выше, со схемой.
+Как устроено и как запустить — в английской части выше, со схемой. Код — под лицензией [MIT](LICENSE).
