@@ -26,21 +26,23 @@ The site is static: there is no server and no database behind it. A Python scrip
 Actions and publishes it to GitHub Pages. A small Cloudflare Worker does what a static site cannot.
 
 ```mermaid
-flowchart TD
-    cron["cron-job.org, every 15 min"] --> build
-    push["push to main"] --> build
-    feeds["RSS, Google News, Google Trends"] --> build
-    build["GitHub Actions: build.py"] <--> claude["Claude API"]
-    build <--> cache[("Actions cache: translations, themes, budget")]
-    build --> archive[("arhiv branch: past themes")]
-    build --> pages["GitHub Pages: vestomat.rs"]
-    build <--> worker["Cloudflare Worker + KV"]
-    reader(["Reader"]) --> pages
-    reader -- "descriptions, reports" --> worker
-    worker --> claude
-    worker <--> telegram["Telegram: channels and editor's bot"]
-    worker -- "commits glossary.json, stories-commands.json" --> push
+flowchart LR
+    cron["cron-job.org<br/>every 15 min"] -.-> build
+    push["push to main<br/>code, editor's fixes<br/>sent through the bot"] -.-> build
+    media["News outlets<br/>feeds and articles"] --> build
+    build["<b>Build</b><br/>GitHub Actions, Python<br/>+ Claude API"]
+    build <--> cache[("Actions cache<br/>translations, themes")]
+    build <--> archive[("arhiv branch<br/>past themes")]
+    build --> pages["<b>Site</b><br/>GitHub Pages"]
+    build <--> worker["<b>Worker</b><br/>Cloudflare + KV<br/>+ Claude API"]
+    pages -- "data.json" --> worker
+    pages --> reader(["Readers<br/>and editor"])
+    worker <-- "descriptions, reports" --> reader
+    worker <--> telegram["<b>Telegram</b><br/>Daily, Live, bot"]
+    telegram <--> reader
 ```
+
+Dotted arrows start a build, solid ones carry data.
 
 One build, step by step:
 
