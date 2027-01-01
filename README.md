@@ -29,6 +29,7 @@ Actions and publishes it to GitHub Pages. A small Cloudflare Worker does what a 
 
 Dotted arrows start a build, solid ones carry data. The diagram's source is
 [`docs/architecture.mmd`](docs/architecture.mmd).
+How the rules for grouping news into themes changed, and why: [`docs/rules-history.md`](docs/rules-history.md) (in Russian).
 
 One build, step by step:
 

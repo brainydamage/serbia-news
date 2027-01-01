@@ -167,7 +167,8 @@ def test_state_survives_disk(two_themes, monkeypatch, tmp_path):
 
 def test_fingerprint():
     """Сменились правила раскладки (промпты, модели, пороги stories.py): темы попросят раскладку заново, это ≈$6.
-    Раскладка прежняя годится — впишите прежний отпечаток в stories_live.SAME_RULES; потом обновите его здесь."""
+    Раскладка прежняя годится — впишите прежний отпечаток в stories_live.SAME_RULES, новый — сюда,
+    а что изменилось — в docs/rules-history.md."""
     assert stories_live.fingerprint() == "f2003f7926"
 
 
