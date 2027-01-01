@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import budget
-import translate as T
+from vestomat import budget
+from vestomat import translate as T
 
 
 def rejected(title, ru, summary="", ru_summary="", **kw):

@@ -3,7 +3,7 @@ import socket
 
 import pytest
 
-import budget
+from vestomat import budget
 
 
 @pytest.fixture(autouse=True)

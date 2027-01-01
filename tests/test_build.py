@@ -23,9 +23,9 @@ def build(copy: Path, at: str, mode: str, clean: bool = True, **env) -> str:
 @pytest.fixture(scope="module")
 def site(tmp_path_factory):
     copy = tmp_path_factory.mktemp("repo")
-    for path in [*ROOT.glob("*.py"), *ROOT.glob("*.json"), ROOT / "template.html"]:
+    for path in ROOT.glob("*.json"):
         shutil.copy(path, copy)
-    for name in ("static", "fonts", "tests", "themes"):
+    for name in ("static", "fonts", "tests", "vestomat"):
         shutil.copytree(ROOT / name, copy / name, ignore=shutil.ignore_patterns("__pycache__"))
     (copy / "stories-commands.json").write_text('{"commands": []}')
     for name in ("t", "dni"):
@@ -53,7 +53,7 @@ def test_front_pages(site):
 
 
 def test_foreign_markup_does_not_break_the_page(site, monkeypatch, tmp_path):
-    import build as b
+    from vestomat import build as b
     monkeypatch.setattr(b, "OUT_DIR", tmp_path)
     data = json.loads((site / "site/data.json").read_text("utf-8"))
     title = "</script><script>alert(1)</script> /*__DATA__*/null __HEAD__"

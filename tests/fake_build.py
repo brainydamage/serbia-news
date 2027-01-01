@@ -43,7 +43,7 @@ class Model:
     messages = property(lambda self: self)
 
     def create(self, **request):
-        import stories
+        from vestomat import stories
         content = request["messages"][-1]["content"]
         content = content if isinstance(content, str) else "".join(b["text"] for b in content)
         system = request["system"] if isinstance(request["system"], str) else request["system"][0]["text"]
@@ -85,9 +85,7 @@ def refuse(*args, **kwargs):
 
 
 def main() -> int:
-    import build
-    import stories
-    import translate
+    from vestomat import build, stories, translate
 
     feeds = [s["feed"] for sec in json.loads(build.SOURCES.read_text("utf-8"))["sections"] if sec["id"] != "trends" for s in sec["sources"]]
 

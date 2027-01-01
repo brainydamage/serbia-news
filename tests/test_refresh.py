@@ -1,5 +1,5 @@
 """Глоссарий исправили (since): новости архива, ушедшие из лент, переводятся заново один раз."""
-import translate
+from vestomat import translate
 
 SINCE = "2027-01-01T00:00:00+00:00"
 

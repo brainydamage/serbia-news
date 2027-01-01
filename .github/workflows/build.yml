@@ -154,7 +154,7 @@ jobs:
           key: budget-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: budget-
 
-      - run: python build.py
+      - run: python -m vestomat.build
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           # жалобы на перевод (worker/): адрес — переменная репозитория, пароль — секрет
@@ -213,7 +213,7 @@ jobs:
             cache/story-vectors.npz
           key: stories-${{ github.run_id }}
 
-      # из кэша Actions архив не скачать, а он нужен локально для экспериментов (сюжеты): снимок сохраняет snapshot.py.
+      # из кэша Actions архив не скачать, а он нужен локально для экспериментов (сюжеты): снимок сохраняет tools/snapshot.py.
       # В архиве все последние дни (ARCHIVE_DAYS в build.py), поэтому хватает свежего снимка, старые не держим
       - uses: actions/upload-artifact@v7
         with:

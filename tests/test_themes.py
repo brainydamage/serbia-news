@@ -4,10 +4,8 @@ import json
 import numpy as np
 import pytest
 
-import stories
-import stories_audit
-import stories_live
-from themes import state as theme_state
+from vestomat import stories, stories_audit, stories_live
+from vestomat.themes import state as theme_state
 
 NOW, LATER = "2026-12-30T10:00:00+00:00", "2026-12-30T13:00:00+00:00"
 

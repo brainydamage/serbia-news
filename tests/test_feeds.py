@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-import build
+from vestomat import build
 
 
 def rss(*items: str) -> bytes:

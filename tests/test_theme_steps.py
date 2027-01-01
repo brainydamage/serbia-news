@@ -5,10 +5,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-import budget
-import stories
-from themes import commands, model, names
-from themes import state as theme_state
+from vestomat import budget, stories
+from vestomat.themes import commands, model, names
+from vestomat.themes import state as theme_state
 
 from test_themes import NOW, consistent, two_themes  # noqa: F401 — two_themes — fixture
 

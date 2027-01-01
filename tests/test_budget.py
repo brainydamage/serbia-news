@@ -3,8 +3,7 @@ import json
 
 import pytest
 
-import budget
-import translate
+from vestomat import budget, translate
 
 
 @pytest.fixture(autouse=True)

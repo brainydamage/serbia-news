@@ -46,26 +46,27 @@ or if one of them fails, the site is still built.
 
 | Path | What it is |
 |---|---|
-| `build.py`, `template.html` | feeds and pages; the template is the whole front end in plain HTML, CSS and JS |
-| `translate.py`, `glossary.json` | translation; names that must be transliterated rather than translated by meaning |
-| `essences.py`, `article_text.py` | article texts for the AI descriptions |
-| `stories.py`, `stories_live.py`, `stories_audit.py` | themes: the rules, the order of steps in a build, the self-check |
-| `themes/` | the parts of the live build: state, requests to Claude and their cost, editor's commands, names, episodes, archive, pages |
-| `theme_card.py`, `fonts/` | preview images of theme pages |
-| `daily.py` | the digest: up to five themes of the day, with a table of how each side covered them |
-| `live.py` | urgent news: a theme picked up by 8+ outlets from 3+ sides within an hour, if Claude finds it urgent; later refutations are posted as corrections |
-| `budget.py` | daily spending limits, in total and per step |
-| `news_hook.py` | optional: posts each build's new items as JSON to an outside address |
-| `sources.json`, `regions.json` | sections and feeds; mini-maps for the regional cards |
-| `stories-commands.json` | the editor's corrections to themes, written by the bot |
-| `static/` | icons, service worker, 404 page |
+| `vestomat/` | the build, in Python: |
+| &emsp;`build.py`, `template.html` | feeds and pages; the template is the whole front end in plain HTML, CSS and JS |
+| &emsp;`translate.py` | translation; `glossary.json` has the names that must be transliterated rather than translated by meaning |
+| &emsp;`essences.py`, `article_text.py` | article texts for the AI descriptions |
+| &emsp;`stories.py`, `stories_live.py`, `stories_audit.py` | themes: the rules, the order of steps in a build, the self-check |
+| &emsp;`themes/` | the parts of the live build: state, requests to Claude and their cost, editor's commands, names, episodes, archive, pages |
+| &emsp;`theme_card.py` | preview images of theme pages |
+| &emsp;`daily.py` | the digest: up to five themes of the day, with a table of how each side covered them |
+| &emsp;`live.py` | urgent news: a theme picked up by 8+ outlets from 3+ sides within an hour, if Claude finds it urgent; later refutations are posted as corrections |
+| &emsp;`budget.py` | daily spending limits, in total and per step |
+| &emsp;`news_hook.py` | optional: posts each build's new items as JSON to an outside address |
+| `tools/` | scripts run by hand, not part of the build: images and maps (`icons`, `og`, `regions`), spending (`costs`), translation checks (`audit_names`, `audit_terms`), measuring how well themes are grouped (`snapshot`, `stories_*`) |
 | `worker/` | Cloudflare Worker: reports, descriptions on demand, Telegram posting and bot, feed watchdog, cost stats |
+| `tests/` | tests of the build; the worker has its own in `worker/test/` |
+| `sources.json`, `regions.json` | sections and feeds; mini-maps for the regional cards |
+| `glossary.json`, `stories-commands.json` | names for translation and the editor's corrections to themes; the bot writes to both |
+| `static/`, `fonts/` | icons, service worker, 404 page; the font for preview images |
 | `.github/workflows/build.yml` | build and publish |
 | `.github/workflows/worker.yml` | test and deploy the worker |
 
-Run by hand, not part of the build: `icons.py`, `og.py`, `regions.py` (images and maps), `costs.py` (spending),
-`audit_names.py`, `audit_terms.py` (translation checks), `snapshot.py`, `stories_gold.py`, `stories_replay.py`,
-`stories_fragments.py` (measuring how well themes are grouped).
+Run a tool from the repository root: `.venv/bin/python -m tools.icons`.
 
 Code comments and commit messages are mostly in Russian.
 
@@ -90,19 +91,19 @@ without RSS are read through a Google News search by site.
 The basic build needs only Python 3.10+:
 
 ```bash
-python3 build.py
+python3 -m vestomat.build
 python3 -m http.server 8765 -d site
 ```
 
 Then open http://localhost:8765. After editing `template.html` there is no need to download the feeds again:
-`python3 build.py --render-only` rebuilds the pages from the already downloaded `site/data.json`.
+`python3 -m vestomat.build --render-only` rebuilds the pages from the already downloaded `site/data.json`.
 
 Translation needs the `anthropic` library and an API key. It costs money: the first run translates the whole feed.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 export ANTHROPIC_API_KEY="sk-ant-..."
-.venv/bin/python build.py
+.venv/bin/python -m vestomat.build
 ```
 
 Article texts need `requirements-articles.txt` and themes need `requirements-stories.txt` (plus a ~2 GB embedding model,
