@@ -27,15 +27,19 @@ const measureSticky = () => {
 addEventListener("resize", measureSticky);
 measureSticky();
 /*CODE*/
-for (const li of document.querySelectorAll(".items li.item")) {
-  const head = li.querySelector("a.head"), url = head.getAttribute("href"), d = PLATE.items[url];
-  if (!d) continue;
+function wireRow(li, d) {
+  const head = li.querySelector("a.head"), url = head.getAttribute("href");
   const item = { url, title: d.title, summary: d.summary, lang: d.lang, ru: d.ru, tx: d.tx };
   const src = { name: d.src, section: li.dataset.s, lang: d.lang };
   if (state.read.has(url)) li.classList.add("read");
   const flag = reportFlag(item, src);
   if (flag) head.after(flag);
   wirePlate(li, head, item, src, null);
+}
+window.wireRow = wireRow;  // строки, догруженные на странице большой темы (big-theme.js)
+for (const li of document.querySelectorAll(".items li.item")) {
+  const d = PLATE.items[li.querySelector("a.head").getAttribute("href")];
+  if (d) wireRow(li, d);
 }
 // по-сербски латиницей или кириллицей: новый текст плашки переписываем тем же алфавитом, что и страницу
 if (PLATE.lang === "sr") {

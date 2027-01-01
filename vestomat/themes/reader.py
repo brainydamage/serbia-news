@@ -149,13 +149,16 @@ class Reader:
         """Название раздела для HTML."""
         return e(self.camp_names.get(c, c))
 
+    def title(self, u: str) -> str:
+        """Заголовок новости: по-сербски — как у издания, по-русски — перевод."""
+        return self.news.orig(u) if self.lang == "sr" else self.news.item(u)["title"]
+
     def row(self, u: str) -> str:
         """Строка новости. Разметка — как у главной (li.item > .row): нажатие раскрывает под ней ту же плашку (plate)."""
         it, when = self.news.item(u), self.news.when(u)
-        title = self.news.orig(u) if self.lang == "sr" else it["title"]
         return (f'<li class="item" data-s="{e(it["section"])}"><div class="row"><time class="time" datetime="{e(when)}">'
                 f'{local(when, "%H:%M")}</time><a class="head" href="{e(u)}" target="_blank" rel="noopener" draggable="false">'
-                f'<span class="src">{dot(it["section"])}{e(it["source"])}</span>{e(title)}</a></div></li>')
+                f'<span class="src">{dot(it["section"])}{e(it["source"])}</span>{e(self.title(u))}</a></div></li>')
 
     def rows(self, urls: list[str]) -> str:
         return f'<ul class="items">{"".join(self.row(u) for u in urls)}</ul>'
@@ -206,11 +209,11 @@ class Reader:
         """Страница со скриптом плашки и данными её новостей: оригинал заголовка и подводки — из архива, перевод (на
         русской), tx — можно ли просить описание от ИИ. Новости старше архива — без подводки: в плашке только кнопки."""
         urls = dict.fromkeys(html.unescape(m) for m in re.findall(r'<a class="head" href="([^"]+)"', page))
-        data = json.dumps({"lang": self.lang, "items": {u: self._plate(u) for u in urls}}, ensure_ascii=False)
+        data = json.dumps({"lang": self.lang, "items": {u: self.plate(u) for u in urls}}, ensure_ascii=False)
         plate = PLATE_SCRIPT.replace("/*CODE*/", self.plate_js).replace("/*PLATE*/", data.replace("</", "<\\/"))
         return page.replace("</body>", plate + "</body>")
 
-    def _plate(self, u: str) -> dict:
+    def plate(self, u: str) -> dict:
         it, a = self.news.item(u), self.news.archive.get(u, {})
         ru = a.get("ru") or None
         out = {"title": a.get("title") or self.news.orig(u), "lang": a.get("lang") or "sr",

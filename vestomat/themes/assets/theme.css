@@ -57,6 +57,7 @@ h1{margin:14px 0 4px;font-size:32px;font-weight:900;color:var(--strong);line-hei
 .ep .group:first-of-type{margin-top:6px}
 .ep-more{border:0;background:none;padding:2px 0 8px;font:inherit;font-size:14px;font-weight:700;color:var(--muted);cursor:pointer}
 .ep-more:hover{color:var(--strong)}
+.big-note{margin:10px 0;color:var(--muted);font-size:14px}
 .nav{display:flex;justify-content:space-between;gap:16px;margin-top:28px;font-size:14px;font-weight:700;color:var(--muted)}
 .nav a{text-decoration:none}.nav a:hover{color:var(--strong)}
 /* компьютер: на главной сюжет в две колонки — слева заголовок и стороны, справа новости; на странице сюжета

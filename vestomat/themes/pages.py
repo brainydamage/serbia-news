@@ -87,6 +87,9 @@ def _write_themes(r: Reader, themes: list[Theme]) -> None:
         og = theme_page.og_tags(r, t)
         (root / t.slug).mkdir(exist_ok=True)
         (root / t.slug / "index.html").write_text(r.with_plate(theme_page.page(r, t, og, slugs[k - 1], slugs[k + 1])), "utf-8")
+        if t.big:
+            data = json.dumps(theme_page.news_data(r, t), ensure_ascii=False, separators=(",", ":"))
+            (root / t.slug / "news.json").write_text(data, "utf-8")
         if t.slug != t.sid:
             (root / t.sid).mkdir(exist_ok=True)
             (root / t.sid / "index.html").write_text(_redirect(r, t, og), "utf-8")

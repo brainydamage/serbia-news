@@ -22,7 +22,7 @@ const toLatin = s => s.replace(/[Ѐ-ӿ]/g, (ch, i) => {
 const KEEP_LATIN = new Set(["Ctrl", "RSS", "EN", "RU", "SR", "BIRN", "RFE", "RL", "Lat", "Vestomat"]);
 const toCyrillic = s => s.replace(/[A-Za-zČĆŽŠĐčćžšđ]+/g, w => KEEP_LATIN.has(w) ? w
   : w.replace(/Lj|LJ|lj|Nj|NJ|nj|Dž|DŽ|dž|[A-Za-zČĆŽŠĐčćžšđ]/g, ch => L2C[ch] ?? ch));
-const norm = s => toLatin(s).toLowerCase().replace(/đ/g, "dj").normalize("NFD").replace(/[̀-ͯ]/g, "");
+const norm = window.normText = s => toLatin(s).toLowerCase().replace(/đ/g, "dj").normalize("NFD").replace(/[̀-ͯ]/g, "");
 
 // алфавит: Original — как написали издания, Lat / Ћир — всё латиницей или кириллицей (выбор общий с главной)
 let mode = CFG.lang === 'sr' ? store.get('script', 'orig') : 'orig';
@@ -116,6 +116,7 @@ function search() {
   });
   window.qHit = q ? (li => hit(li, q)) : null;  // «По сюжетам» раскладывает свои новости сам (layoutEps)
   if (window.layoutEps) layoutEps();
+  window.big?.search(q);  // большая тема: поиск по всем новостям, а не только по тем, что на странице
 }
 qInput.addEventListener('input', search);
 qInput.addEventListener('keydown', e => { if (e.key === 'Escape' && qInput.value) { qInput.value = ''; search(); } });

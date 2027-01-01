@@ -1,11 +1,10 @@
 const now = Date.now();
-document.querySelectorAll('time.time').forEach(t => {
-  const at = Date.parse(t.getAttribute('datetime')), m = Math.round((now - at) / 60000);
-  if (m < 0) return;
-  if (m < 60) t.textContent = m + ' MIN';
-  else if (m < 24 * 60) t.textContent = Math.floor(m / 60) + ' HOURS';
-  else { const d = new Date(at); t.textContent = d.getDate() + '.' + (d.getMonth() + 1) + '.'; }
-});
+function timeText(iso) {
+  const at = new Date(iso), m = Math.round((now - at) / 60000);
+  if (m < 0) return at.toLocaleTimeString('ru', { timeZone: 'Europe/Belgrade', hour: '2-digit', minute: '2-digit' });
+  return m < 60 ? m + ' MIN' : m < 24 * 60 ? Math.floor(m / 60) + ' HOURS' : at.getDate() + '.' + (at.getMonth() + 1) + '.';
+}
+document.querySelectorAll('time.time').forEach(t => t.textContent = timeText(t.getAttribute('datetime')));
 // выделили часть заголовка мышью — это не клик по ссылке
 document.addEventListener('click', ev => {
   const a = ev.target.closest('a.head'), sel = getSelection();
@@ -15,6 +14,7 @@ document.querySelectorAll('.wrap .seg button').forEach(b => b.addEventListener('
   document.querySelectorAll('.wrap .seg button').forEach(x => x.setAttribute('aria-pressed', x === b));
   document.querySelectorAll('[data-view]').forEach(v => v.hidden = !v.dataset.view.split(' ').includes(b.dataset.show));
   window.resetChips?.();  // другой вид — фильтр разделов снимается
+  window.big?.update();  // большая тема (big-theme.js) строит свои списки сама
 }));
 // «По сюжетам»: в свёрнутом сюжете — EP_FIRST свежих новостей из тех, что проходят фильтр разделов (secOn) и поиск
 // (qHit), без заголовков дней; «Ещё» раскрывает остальные по дням. Число новостей — сколько проходят. Сюжет, в котором
@@ -23,7 +23,7 @@ const EP_FIRST = 3;
 window.layoutEps = layoutEps;
 function layoutEps() {
   const box = document.querySelector('[data-view=eps]');
-  if (!box) return;
+  if (!box || window.big) return;
   const [one, few, many] = box.dataset.forms.split('|');
   const news = n => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? few : many);
   box.querySelectorAll('section.ep').forEach(ep => {
@@ -46,7 +46,7 @@ function layoutEps() {
 }
 document.addEventListener('click', ev => {
   const b = ev.target.closest('.ep-more');
-  if (!b) return;
+  if (!b || window.big) return;
   const ep = b.closest('section.ep'), closing = ep.dataset.open === '1';
   ep.dataset.open = closing ? '0' : '1';
   layoutEps();
@@ -72,6 +72,7 @@ if (chips.length) {
     });
     window.secOn = all ? null : on;
     layoutEps();
+    window.big?.sections(window.secOn);
   };
   window.resetChips = () => { if (on.size !== ids.length) apply(new Set(ids)); };
   chips.forEach(c => c.addEventListener('click', () => {

@@ -140,13 +140,69 @@ def test_foreign_markup_stays_text(state, site):
         assert data["items"]['https://x.rs/?a=1&b="2"']["summary"] == bad
 
 
+@pytest.fixture
+def big(state, monkeypatch):
+    """s0 из 1000 новостей двух сторон: первые 600 — эпизод «Начало», остальные — «Другое»."""
+    for k in range(997):
+        add(state, "s0", f"https://x.rs/{k}", f"Издание {k % 7}", ("state", "progov")[k % 2],
+            at=f"2026-12-{10 + k // 100:02}T{k % 24:02}:00:00+00:00")
+    n = [state["items"][u]["n"] for u in state["stories"]["s0"]["urls"][:600]]
+    state["episodes"] = {"s0": {"eps": [{"ru": "Начало", "sr": "Početak", "ns": n}]}}
+    return state
+
+
+def test_big_theme_page_does_not_grow_with_the_theme(big, site):
+    def size():
+        r = reader(big)
+        pages._write_themes(r, themes(r))
+        return len((site / "ru/plot/pozar/index.html").read_bytes())
+    before = size()
+    for k in range(2000):
+        add(big, "s0", f"https://y.rs/{k}", "RTS", at=f"2026-12-15T{k % 24:02}:00:00+00:00")
+    assert abs(size() - before) < 2000
+    assert not (site / "ru/plot/s1/news.json").exists()  # небольшая тема — вся на странице
+
+
+def test_big_theme_loses_no_news(big, site):
+    archive = {"https://x.rs/5": {"title": "Вест https://x.rs/5", "summary": "Подводка", "ru": {"title": "Перевод"}}}
+    for lang in READER:
+        r = reader(big, lang, archive)
+        fire = themes(r)[0]
+        pages._write_themes(r, themes(r))
+        data = json.loads((site / lang / "plot/pozar/news.json").read_text("utf-8"))
+        assert [n[0] for n in data["news"]] == fire.news and len(fire.news) == 1000
+        members = {u: k for k, (_, urls) in enumerate(fire.eps) for u in urls}
+        for url, title, source, day, when, section, ep, plate in data["news"]:
+            it = big["items"][url]
+            assert (title, data["sources"][source], data["sections"][section]) == (r.title(url), it["source"], it["section"])
+            assert (when, data["days"][day], ep) == (it["published"], r.day_name(when), members[url])
+            # плашка, как её соберёт big-theme.js, — та же, что у новости на странице
+            assert {"title": title, "lang": "sr", "src": it["source"], **(plate or {})} == r.plate(url)
+
+
+def test_big_theme_shows_fresh_news_and_counts_the_rest(big):
+    r = reader(big)
+    fire = themes(r)[0]
+    page = theme_page.page(r, fire, "", "", "")
+    lists = re.findall(r'<div data-list="([^"]+)">(.*?)</div><button class="ep-more" type="button" data-n="(\d+)">', page, re.S)
+    shown = {key: re.findall(r'class="head" href="([^"]+)"', html) for key, html, _ in lists}
+    left = {key: int(n) for key, _, n in lists}
+    assert set(shown) == {"time", "c:state", "c:progov", "e:0", "e:1"}
+    assert shown["time"] == fire.news[:theme_page.PORTION] and left["time"] == 800
+    for key, urls in shown.items():
+        every = [u for u in fire.news if key == "time" or key == f"c:{big['items'][u]['section']}"
+                 or (key[0] == "e" and u in fire.eps[int(key[2:])][1])]
+        assert urls == every[:len(urls)] and len(urls) + left[key] == len(every)
+    assert page.index("window.big =") < page.index("function layoutEps")  # остальные скрипты смотрят, есть ли window.big
+
+
 def test_plate_has_only_what_the_page_needs(state, monkeypatch):
     archive = {u: {"title": f"Вест {u}", "ru": {"title": "Перевод", "summary": "Подводка"}} for u in ("a1", "a2")}
     for lang, a1, a2 in (("ru", archive["a1"]["ru"], archive["a2"]["ru"]), ("sr", {"title": "Перевод"}, None)):
         r = reader(state, lang, archive)
         r.news.texts = {"a1": {"tx": 1}}  # текст статьи есть только у a1
-        assert (r._plate("a1").get("ru"), r._plate("a2").get("ru")) == (a1, a2)
-        assert r._plate("a1")["tx"] == 1 and "tx" not in r._plate("a2")
+        assert (r.plate("a1").get("ru"), r.plate("a2").get("ru")) == (a1, a2)
+        assert r.plate("a1")["tx"] == 1 and "tx" not in r.plate("a2")
 
 
 def test_front_page_data(state):

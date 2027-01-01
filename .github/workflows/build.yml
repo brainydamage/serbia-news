@@ -57,6 +57,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # зависшая сборка держит очередь, и сайт не обновляется: обычная идёт 2–5 минут, раскладка заново — куда дольше.
+    # Это запас на все шаги сразу; саму сборку ограничивает её шаг — он падает, а не отменяется, и бот пишет о сбоях
+    timeout-minutes: ${{ inputs.stories_rebuild && 330 || 45 }}
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
@@ -178,6 +181,7 @@ jobs:
           STATE_FROM: ${{ inputs.state_from }}
 
       - run: python -m vestomat.build
+        timeout-minutes: ${{ inputs.stories_rebuild && 300 || 30 }}
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           # жалобы на перевод (worker/): адрес — переменная репозитория, пароль — секрет

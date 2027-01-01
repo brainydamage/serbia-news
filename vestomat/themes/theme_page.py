@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from vestomat import theme_card
 from vestomat.themes.episodes import episodes
 from vestomat.themes.reader import SITE_URL, Reader, dot, e, local
-from vestomat.themes.state import count, headline_of, headline_url
+from vestomat.themes.state import count, headline_of, headline_url, script
 
 SR_FIRST = 5  # сколько свежих новостей сюжета видно на главной; все — на странице сюжета
 # 03.12: пять самых свежих часто были перепечатками одного лагеря (Informer, Pink, Srbija Danas за 15 минут), так что
@@ -60,6 +60,11 @@ def diverse_preview(news: list, section_of, source_of, when_of, core: list, n: i
     return sorted(picked, key=order.get)
 
 
+# Большая тема: на странице — свежие новости каждого списка, все — в news.json (news_data), его догружает big-theme.js.
+# 01.01 страница взрыва в Бариче (12 101 новость, каждая — в трёх видах) весила 25,7 МБ
+BIG_FROM = 300
+PORTION = 200  # по столько новостей видно сразу «по времени» и добавляет «Ещё»
+EP_FIRST = 3   # в свёрнутом сюжете; то же число — в theme.js
 SR_CAMP_FIRST = 8  # на странице сюжета — сколько новостей каждой стороны видно сразу
 
 
@@ -80,6 +85,10 @@ class Theme:
     per_camp: Counter
     camps: list[tuple[str, int]]
     eps: list[tuple[dict, list[str]]]
+
+    @property
+    def big(self) -> bool:
+        return len(self.news) >= BIG_FROM
 
 
 def theme_of(r: Reader, vectors: dict, sid: str, rank: int) -> Theme:
@@ -124,6 +133,35 @@ def card(r: Reader, t: Theme) -> str:
             f'<div class="rhs indent">{r.rows(t.preview)}<a class="all" href="{t.slug}/" target="_blank">{label} →</a></div></article>')
 
 
+def _fresh(r: Reader, key: str, html: str, left: int) -> str:
+    """Список большой темы: свежие новости и «Ещё»; left — сколько не показано. Подпись кнопки ставит big-theme.js."""
+    return f'<div data-list="{e(key)}">{html}</div><button class="ep-more" type="button" data-n="{max(left, 0)}"></button>'
+
+
+def news_data(r: Reader, t: Theme) -> dict:
+    """news.json большой темы — все новости, свежие сверху: [адрес, заголовок, издание, день, время, раздел, номер сюжета,
+    данные плашки]. Издание, день и раздел — номера в своих списках; в плашке — только то, чего нет в самой строке."""
+    episode = {u: k for k, (_, members) in enumerate(t.eps) for u in members}
+    sources, days, sections = {}, {}, {}
+    news = []
+    for u in t.news:
+        it, when, title = r.news.item(u), r.news.when(u), r.title(u)
+        usual = {"title": title, "lang": "sr", "src": it["source"]}
+        plate = {k: v for k, v in r.plate(u).items() if usual.get(k) != v}
+        news.append([u, title, sources.setdefault(it["source"], len(sources)), days.setdefault(r.day_name(when), len(days)), when,
+                     sections.setdefault(it["section"], len(sections)), episode.get(u, -1), plate or 0])
+    return {"sources": list(sources), "days": list(days), "sections": list(sections), "news": news}
+
+
+def _big_script(r: Reader) -> tuple[str, str]:
+    """Строка «загружаю / не загрузилось» и скрипт — он до остальных: они смотрят, есть ли window.big."""
+    texts = {k: r.L[k] for k in ("news", "more", "less", "of", "loading", "failed", "retry")}
+    config = {"src": "news.json?v=" + "".join(c for c in r.news.now if c.isdigit()), "portion": PORTION,
+              "first": {"time": PORTION, "c": SR_CAMP_FIRST, "e": EP_FIRST}, **texts}
+    return ('<p class="big-note" id="big-note" role="status" hidden></p>',
+            script("big-theme.js").replace("/*BIG*/", json.dumps(config, ensure_ascii=False)))
+
+
 def _by_camps(r: Reader, t: Theme) -> str:
     """По сторонам: SR_CAMP_FIRST свежих новостей каждой, остальные раскрываются на месте. Не писавшая основная сторона —
     на своём месте приглушённым заголовком «не писали», как кнопка в фильтре."""
@@ -132,11 +170,12 @@ def _by_camps(r: Reader, t: Theme) -> str:
             return f'<section class="col"><h3 class="group none">{dot(c)}{r.camp(c)}: {r.L["silent"]}</h3></section>'
         mine = [u for u in t.news if r.news.item(u)["section"] == c]
         rest = mine[SR_CAMP_FIRST:]
+        news = _fresh(r, f"c:{c}", r.rows(mine[:SR_CAMP_FIRST]), len(rest)) if t.big else None
         more = (f'<details class="more"><summary>{r.L["more"]} {count(len(rest), *r.L["news"])}</summary>{r.rows(rest)}</details>'
                 if rest else "")
         return (f'<section class="col"><h3 class="group">{dot(c)}{r.camp(c)} <span class="n">'
                 f'{count(t.per_camp[c], *r.L["outlets"])} · {count(len(mine), *r.L["news"])}</span></h3>'
-                f'{r.rows(mine[:SR_CAMP_FIRST])}{more}</section>')
+                f'{news or r.rows(mine[:SR_CAMP_FIRST]) + more}</section>')
 
     return "".join(block(c) for c in _shown_camps(r, t))
 
@@ -172,15 +211,17 @@ def _by_episodes(r: Reader, t: Theme) -> str:
                        for d in theme_days)
         return f'<span class="spark" title="{title}">{bars}</span>'
 
-    def episode(ep: dict, members: list[str]) -> str:
+    def episode(k: int, ep: dict, members: list[str]) -> str:
+        newest = r.news.newest(members)
+        news = (_fresh(r, f"e:{k}", r.rows(newest[:EP_FIRST]), len(newest) - EP_FIRST) if t.big else
+                r.by_days(newest) + '<button class="ep-more" type="button"></button>')
         first, last = (local(r.news.when(members[k]), "%d.%m.") for k in (0, -1))
         span = first if first == last else f"{first}–{last}"
         return (f'<section class="ep" data-open="0"><h3 class="ep-t">{e(ep[r.lang])}</h3>'
                 f'<div class="ep-line">{spark(members)}<span>{span} · <span class="k">'
-                f'{count(len(members), *r.L["news"])}</span></span></div>{r.by_days(r.news.newest(members))}'
-                f'<button class="ep-more" type="button"></button></section>')
+                f'{count(len(members), *r.L["news"])}</span></span></div>{news}</section>')
 
-    return "".join(episode(ep, members) for ep, members in t.eps)
+    return "".join(episode(k, ep, members) for k, (ep, members) in enumerate(t.eps))
 
 
 def url_of(r: Reader, t: Theme) -> str:
@@ -211,6 +252,8 @@ def page(r: Reader, t: Theme, og: str, before: str, after: str) -> str:
     by_ep = f'<button data-show="eps" aria-pressed="true">{L["by_ep"]}</button>' if t.eps else ""
     eps = (f'<div data-view="eps" class="narrow" data-forms="{"|".join(L["news"])}" data-more="{L["more"]}" data-less="{L["less"]}">'
            f'{_by_episodes(r, t)}</div>') if t.eps else ""
+    by_time = _fresh(r, "time", r.by_days(t.news[:PORTION]), len(t.news) - PORTION) if t.big else r.by_days(t.news)
+    note, big_script = _big_script(r) if t.big else ("", "")
     back = f'<a href="../{before}/">← {L["prev"]}</a>' if before else "<span></span>"
     forth = f'<a href="../{after}/">{L["next"]} →</a>' if after else "<span></span>"
     return f"""{r.head(f"{t.title} — Vestomat", f"{t.slug}/", og)}
@@ -219,9 +262,9 @@ def page(r: Reader, t: Theme, og: str, before: str, after: str) -> str:
 <p class="meta">{t.rank}. {L["nth"]} · {_meta(r, t)} · {L["last"]} {local(t.updated, "%d.%m.")} {L["at"]} {local(t.updated, "%H:%M")} {share}</p>
 {"" if chips else _balance(r, t)}
 <div class="seg" role="group">{by_ep}<button data-show="time" aria-pressed="{"false" if t.eps else "true"}">{L["by_time"]}</button><button data-show="camps" aria-pressed="false">{L["by_side"]}</button></div>
-{chips}
+{chips}{note}
 {eps}
-<div data-view="time" class="narrow"{" hidden" if t.eps else ""}>{r.by_days(t.news)}</div>
+<div data-view="time" class="narrow"{" hidden" if t.eps else ""}>{by_time}</div>
 <div data-view="camps" class="cols" hidden>{_by_camps(r, t)}</div>
 <nav class="nav">{back}{forth}</nav>
-</div>{r.script}{r.share_script}</body></html>"""
+</div>{big_script}{r.script}{r.share_script}</body></html>"""
