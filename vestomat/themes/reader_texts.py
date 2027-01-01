@@ -1,0 +1,56 @@
+"""Тексты страниц тем и архива на двух языках."""
+from vestomat.themes.state import NEWS, OUTLETS, ROOT
+
+SR_NEWS, SR_OUTLETS = ("vest", "vesti", "vesti"), ("medij", "medija", "medija")
+# тексты страниц тем на двух языках: /sr/plot/ — сербский (заголовки новостей оригинальные), /ru/plot/ — русский
+# (заголовок сюжета — headline_of, новости — в переводе, как на /ru/)
+READER = {
+    "sr": {
+        "dir": ROOT / "site" / "sr" / "plot", "html_lang": "sr-Latn", "home": "/", "news": SR_NEWS, "outlets": SR_OUTLETS,
+        "title": "Teme dana", "lead": "O čemu piše najviše medija", "site": "Srbija: vesti",
+        "views": ("Mediji", "Sve vesti", "Teme"), "lang_names": ("Srpski", "Русский"), "search": "Pretraga", "to_top": "Na vrh",
+        "info": {"din": "din", "city": "Beograd", "air": "vazduh", "rateHint": "Srednji kurs NBS za",
+                 "airHint": "Evropski indeks kvaliteta vazduha", "updated": "ažurirano", "outlets": SR_OUTLETS,
+                 "aqi": ["dobar", "prihvatljiv", "umeren", "loš", "veoma loš", "izuzetno loš"]}, "updated": "ažurirano", "at": "u",
+        "since": "od", "all": "Sve", "page": "Stranica teme", "wrote": "Pisali su:", "silent": "nisu pisali", "kicker": "Kako o tome pišu u Srbiji",
+        "card_foot": "Jedna vest očima različitih medija", "share": "Podeli",
+        "others": "Ostali mediji:", "nth": "tema dana", "last": "poslednja", "by_time": "Po vremenu",
+        "by_side": "Po stranama", "by_ep": "Po događajima", "more": "Još", "less": "Skupi", "prev": "Prethodna tema", "next": "Sledeća tema",
+        "none": "Još nema tema.", "min": "min", "h": "h",
+        "arhiv": "Arhiva tema", "arhiv_lead": "Teme dana — sve teme koje su tog dana bile među glavnim",
+        "day_lead": "sve teme koje su tog dana bile među glavnim", "day_going": "dan još traje, lista se dopunjava",
+        "that_day": "tog dana", "prev_day": "Prethodni dan", "next_day": "Sledeći dan", "to_arhiv": "Arhiva po danima",
+        "in_days": "Među temama dana:", "live": "Tema se još prati, ali trenutno nije među glavnim.",
+        "find": "Pronađi temu: dizel, Čupić, REM…", "found_none": "Ništa nije pronađeno", "live_now": "o temi se još piše",
+        "notfound": "Ove teme nema u arhivi", "notfound_lead": "Možda je adresa netačna. Teme po danima su u arhivi.",
+        "months_nom": ["Januar", "Februar", "Mart", "April", "Maj", "Jun", "Jul", "Avgust", "Septembar", "Oktobar",
+                       "Novembar", "Decembar"],
+        "days": ["ponedeljak", "utorak", "sreda", "četvrtak", "petak", "subota", "nedelja"],
+        "months": ["januara", "februara", "marta", "aprila", "maja", "juna", "jula", "avgusta", "septembra",
+                   "oktobra", "novembra", "decembra"],
+    },
+    "ru": {
+        "dir": ROOT / "site" / "ru" / "plot", "html_lang": "ru", "home": "/ru/", "news": NEWS, "outlets": OUTLETS,
+        "title": "Темы дня", "lead": "О чём пишет больше всего изданий", "site": "Сербия: новости",
+        "views": ("Издания", "Лента", "Темы"), "lang_names": ("Srpski", "Русский"), "search": "Поиск", "to_top": "Наверх",
+        "info": {"din": "дин", "city": "Белград", "air": "воздух", "rateHint": "Средний курс Народного банка Сербии на",
+                 "airHint": "Европейский индекс качества воздуха", "updated": "обновлено", "outlets": OUTLETS,
+                 "aqi": ["хороший", "приемлемый", "умеренный", "плохой", "очень плохой", "крайне плохой"]}, "updated": "обновлено", "at": "в",
+        "since": "с", "all": "Все", "page": "Страница темы", "wrote": "Писали:", "silent": "не писали", "kicker": "Как об этом пишут в Сербии",
+        "card_foot": "Одна новость глазами разных изданий", "share": "Поделиться",
+        "others": "Остальные издания:", "nth": "тема дня", "last": "последняя", "by_time": "По времени",
+        "by_side": "По сторонам", "by_ep": "По сюжетам", "more": "Ещё", "less": "Свернуть", "prev": "Предыдущая тема", "next": "Следующая тема",
+        "none": "Тем пока нет.", "min": "мин", "h": "ч",
+        "arhiv": "Архив тем", "arhiv_lead": "Темы дня — все темы, которые за день побывали среди главных",
+        "day_lead": "все темы, которые за день побывали среди главных", "day_going": "день ещё идёт, список пополняется",
+        "that_day": "за день", "prev_day": "Предыдущий день", "next_day": "Следующий день", "to_arhiv": "Архив по дням",
+        "in_days": "В темах дня:", "live": "Тему ещё пишут, но сейчас её нет среди главных.",
+        "find": "Найти тему: дизель, Чупич, REM…", "found_none": "Ничего не нашлось", "live_now": "тему ещё пишут",
+        "notfound": "Такой темы в архиве нет", "notfound_lead": "Возможно, адрес неточный. Темы по дням — в архиве.",
+        "months_nom": ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь",
+                       "Ноябрь", "Декабрь"],
+        "days": ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"],
+        "months": ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября",
+                   "ноября", "декабря"],
+    },
+}

@@ -1,0 +1,157 @@
+"""Страницы тем: что на них видно, куда ведут ссылки и старые адреса."""
+import json
+import re
+
+import pytest
+
+from vestomat import stories, theme_card
+from vestomat.themes import episodes, pages, theme_page
+from vestomat.themes.reader import News, Reader
+from vestomat.themes.reader_texts import READER
+
+NOW = "2026-12-30T10:00:00+00:00"
+
+
+def add(state, sid, url, source, section="state", at="2026-12-30T09:00:00+00:00", title=None):
+    title = title or f"Вест {url}"
+    stories._add(state, sid, url, {"title": title, "what": title, "source": source, "section": section, "kind": "event",
+                                   "entities": [], "ru": {"title": f"Новость {url}"}}, "join", NOW)
+    state["items"][url] |= {"published": at, "orig": title, "title": f"Новость {url}"}
+
+
+@pytest.fixture
+def state():
+    """s0 — большая тема с адресом-словом, пишут государственные и близкие к власти; s1 — небольшая, только государственные."""
+    state = stories.new_state() | {"built": NOW, "slugs": {"s0": "pozar"}, "names": {"s0": "Пожар", "s1": "Дороги"},
+                                   "sr_heads": {"Пожар": "Požar", "Дороги": "Putevi"}}
+    for _ in range(2):
+        stories._start(state, NOW)
+    add(state, "s0", "a1", "RTS", at="2026-12-28T09:00:00+00:00")
+    add(state, "s0", "a2", "Informer", "progov", at="2026-12-29T09:00:00+00:00")
+    add(state, "s0", "a3", "Tanjug", at="2026-12-29T23:30:00+00:00")  # в Белграде — уже 30-е
+    add(state, "s1", "b1", "RTS")
+    add(state, "s1", "b2", "Tanjug")
+    return state
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    for lang in READER:
+        monkeypatch.setitem(READER[lang], "dir", tmp_path / lang / "plot")
+    monkeypatch.setattr(theme_card, "render", lambda *a, **kw: True)
+    return tmp_path
+
+
+def reader(state, lang="ru", archive=None):
+    return Reader(News(state, archive or {}, NOW), lang)
+
+
+def themes(r):
+    return [theme_page.theme_of(r, {}, sid, k) for k, sid in enumerate(("s0", "s1"), 1)]
+
+
+def text(html):
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+
+
+def view(page, name):
+    """Часть страницы темы: eps — по сюжетам, time — по времени, camps — по сторонам."""
+    return page.split(f'<div data-view="{name}"')[1].split('<div data-view="')[0].split('<nav class="nav">')[0]
+
+
+def test_silent_side_is_shown_as_silent(state):
+    r = reader(state)
+    fire, roads = themes(r)
+    page = theme_page.page(r, fire, "", "", "")
+    independent = r.camp_names["independent"]
+    assert f"{independent}: не писали" in text(view(page, "camps"))
+    assert f"{r.camp_names['state']}: не писали" not in text(page)
+    chips = re.search(r'<nav class="chips".*?</nav>', page)[0]
+    assert 'data-s="progov"' in chips and 'data-s="independent"' not in chips  # молчавшую не нажать
+    assert 'class="cov"' not in page
+    one_side = theme_page.page(r, roads, "", "", "")  # фильтровать нечего — вместо кнопок «Писали»
+    assert 'class="chips"' not in one_side and f"{independent}: не писали" in text(re.search(r'<p class="cov">.*?</p>', one_side)[0])
+
+
+def test_news_go_by_belgrade_days_newest_first(state):
+    r = reader(state)
+    shown = view(theme_page.page(r, themes(r)[0], "", "", ""), "time")
+    assert re.findall(r'<h3 class="group">([^<]+)</h3>|<a class="head" href="([^"]+)"', shown) == [
+        ("Среда, 30 декабря", ""), ("", "a3"), ("Вторник, 29 декабря", ""), ("", "a2"), ("Понедельник, 28 декабря", ""), ("", "a1")]
+
+
+def test_headlines_by_language(state):
+    for lang, title, news in (("sr", "Požar", "Вест a1"), ("ru", "Пожар", "Новость a1")):
+        r = reader(state, lang)
+        page = theme_page.page(r, themes(r)[0], "", "", "")
+        assert f"<h1>{title}</h1>" in page and news in text(view(page, "time"))
+
+
+def test_big_theme_opens_by_episodes(state, monkeypatch):
+    monkeypatch.setattr(episodes, "EPISODES_FROM", 3)
+    n = [state["items"][u]["n"] for u in ("a1", "a2")]
+    state["episodes"] = {"s0": {"eps": [{"ru": "Начало", "sr": "Početak", "ns": n}]}}
+    r = reader(state)
+    page = theme_page.page(r, themes(r)[0], "", "", "")
+    shown = view(page, "eps")
+    assert re.findall(r'<h3 class="ep-t">([^<]+)', shown)[0] == "Начало" and shown.count('<section class="ep"') == 2
+    assert "28.12.–29.12." in shown and set(re.findall(r'class="head" href="([^"]+)"', shown)) == {"a1", "a2", "a3"}
+    assert ' class="narrow" hidden>' in page and 'data-show="eps" aria-pressed="true"' in page
+    assert 'data-show="eps"' not in theme_page.page(r, themes(r)[1], "", "", "")
+
+
+def test_long_side_is_folded(state):
+    for k in range(theme_page.SR_CAMP_FIRST):
+        add(state, "s1", f"c{k}", "RTS")
+    r = reader(state)
+    camps = view(theme_page.page(r, themes(r)[1], "", "", ""), "camps")
+    open_, folded = camps.split("<details")
+    assert open_.count('class="item"') == theme_page.SR_CAMP_FIRST and folded.count('class="item"') == 2
+    assert "Ещё 2 новости" in text(camps)
+
+
+def test_old_address_leads_to_the_new_one(state, site):
+    r = reader(state)
+    pages._write_themes(r, themes(r))
+    old = (site / "ru/plot/s0/index.html").read_text("utf-8")
+    assert 'content="0;url=https://vestomat.rs/ru/plot/pozar/"' in old and "og:image" in old and "noindex" in old
+    assert "<h1>Дороги</h1>" in (site / "ru/plot/s1/index.html").read_text("utf-8")  # адреса-слова ещё нет
+    hub = (site / "ru/plot/index.html").read_text("utf-8")
+    assert 'href="pozar/"' in hub and 'href="s1/"' in hub and "noindex" not in hub
+    fire = (site / "ru/plot/pozar/index.html").read_text("utf-8")
+    assert "noindex" in fire and 'href="/sr/plot/pozar/">' in fire  # другой язык — та же тема
+    assert 'href="/ru/plot/pozar/" aria-current="page"' in fire
+    assert re.search(r'<nav class="nav">(.*?)</nav>', fire)[1] == '<span></span><a href="../s1/">Следующая тема →</a>'
+
+
+def test_foreign_markup_stays_text(state, site):
+    bad = '</script><script>alert("1")</script>'
+    add(state, "s1", 'https://x.rs/?a=1&b="2"', "<b>RTS</b>", title=bad)
+    state["names"]["s1"] = state["sr_heads"][bad] = bad
+    r = reader(state, "sr", {'https://x.rs/?a=1&b="2"': {"title": bad, "summary": bad}})
+    pages._write_themes(r, themes(r))
+    for name in ("index.html", "s1/index.html"):
+        html = (site / "sr/plot" / name).read_text("utf-8")
+        start = html.index('{"lang": "sr", "items"')
+        end = html.index("</script>", start)
+        around = html[:start] + html[end:]  # внутри данных тег безвреден
+        assert "<script>alert(" not in around and "<b>RTS</b>" not in around
+        data = json.JSONDecoder().raw_decode(html[start:end])[0]
+        assert data["items"]['https://x.rs/?a=1&b="2"']["summary"] == bad
+
+
+def test_plate_has_only_what_the_page_needs(state, monkeypatch):
+    archive = {u: {"title": f"Вест {u}", "ru": {"title": "Перевод", "summary": "Подводка"}} for u in ("a1", "a2")}
+    for lang, a1, a2 in (("ru", archive["a1"]["ru"], archive["a2"]["ru"]), ("sr", {"title": "Перевод"}, None)):
+        r = reader(state, lang, archive)
+        r.news.texts = {"a1": {"tx": 1}}  # текст статьи есть только у a1
+        assert (r._plate("a1").get("ru"), r._plate("a2").get("ru")) == (a1, a2)
+        assert r._plate("a1")["tx"] == 1 and "tx" not in r._plate("a2")
+
+
+def test_front_page_data(state):
+    r = reader(state, "sr")
+    fire = pages._for_main(r.news, themes(r)[0], 2)
+    assert fire["title"] == {"sr": "Požar", "ru": "Пожар"} and fire["slug"] == "pozar" and fire["shift"] == 2
+    assert fire["wrote"] == [c for c in r.news.core if c in ("state", "progov")]
+    assert [(i["url"], i["sr"], i["ru"]) for i in fire["items"]] == [(u, f"Вест {u}", f"Новость {u}") for u in ("a3", "a2", "a1")]

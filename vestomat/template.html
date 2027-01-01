@@ -469,7 +469,7 @@ footer a { color: var(--text); }
 /* ---------- праздничный скин: Новый год, Божич, Српска нова година ---------- */
 /* с 15 декабря по 14 января (сербский Новый год): ветка бадняка у логотипа (w-badnjak), она тлеет и от неё летят искры —
    «koliko varnica, toliko sreće» (w-sparks), снежинки только в шапке (w-snow). Классы и искры со снежинками
-   ставит скрипт между метками winter. Те же куски themes/pages.py (winter_parts) вставляет на страницы тем и архива */
+   ставит скрипт между метками winter. Те же куски themes/reader.py (winter_parts) вставляет на страницы тем и архива */
 .w-badnjak .brand :is(h1, .name) { position: relative; }
 /* шапка на компьютере липнет к верху окна: без запаса сверху ветка (она выше названия на 20px) обрезалась бы краем */
 @media (min-width: 641px) { .w-badnjak header .bar { padding-top: 24px; } }
@@ -1315,7 +1315,7 @@ function renderItem(item, src, { showSource = false, showVia = false } = {}) {
 }
 
 // плашка: нажатие на заголовок раскрывает под строкой описание, подводку и кнопки. li — строка новости (li.item > .row > a.head).
-// Общая для главной и страниц тем (/sr/plot/, /ru/plot/): themes/pages.py берёт код между метками plate из этого файла
+// Общая для главной и страниц тем (/sr/plot/, /ru/plot/): themes/reader.py берёт код между метками plate из этого файла
 function wirePlate(li, head, item, src, via) {
   // описание и подводка собираются при каждом раскрытии: переключатель подводки меняет их без перерисовки страницы
   let slot, tabs;
@@ -2045,7 +2045,7 @@ const TRANSLATION_GAP = (() => {
 
 /*winter*/
 // праздничный скин: искры от бадняка и снежинки в шапке (классы ставит winter-head в начале страницы). Места,
-// длительности и задержки — случайные. То же themes/pages.py вставляет на страницы тем и архива
+// длительности и задержки — случайные. То же themes/reader.py вставляет на страницы тем и архива
 (() => {
   const on = part => document.documentElement.classList.contains("w-" + part);
   const rnd = (a, b) => a + Math.random() * (b - a);
