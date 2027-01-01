@@ -2,7 +2,6 @@
 import { addStoryCommands, GLOSSARY_HELP, storyCommand } from "./commands.js";
 import { json, sha1, telegram } from "./common.js";
 import { editGlossary } from "./github.js";
-import { liveButton, liveReason } from "./live.js";
 import { newsCommand, newsStats } from "./news.js";
 import { feedsList } from "./watch.js";
 
@@ -33,8 +32,8 @@ export async function telegramUpdate(request, env) {
   if (!secret || request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== secret) return json({ error: "unauthorized" }, 401);
   const update = await request.json();
   if (update.callback_query) {
-    if (String(update.callback_query.data || "").startsWith("live:")) await liveButton(env, update.callback_query);
-    else await telegram(env, "answerCallbackQuery", { callback_query_id: update.callback_query.id, text: "Эта кнопка больше не работает" });  // отчёты до 22.12
+    // кнопок бот не присылает с 22.12.2026, но под старыми сообщениями они остались
+    await telegram(env, "answerCallbackQuery", { callback_query_id: update.callback_query.id, text: "Эта кнопка больше не работает" });
     return json({ ok: true });
   }
   const message = update.message;
@@ -45,7 +44,6 @@ export async function telegramUpdate(request, env) {
   }
   if (String(message.chat?.id) !== String(env.TELEGRAM_CHAT_ID)) return json({ ok: true });
   const reply = text => telegram(env, "sendMessage", { text, reply_parameters: { message_id: message.message_id } });
-  if (message.reply_to_message && await liveReason(env, message)) return json({ ok: true });
 
   if (/^\/news_stats(@\w+)?$/i.test(message.text.trim())) {
     await reply(await newsStats(env));

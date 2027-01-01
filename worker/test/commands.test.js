@@ -13,10 +13,10 @@ test("ответы сборки: на сообщение с командой и 
     [["sendMessage", "s3 → s4", 4], ["sendMessage", "Сводка за неделю", undefined]]);
 });
 
-test("кнопка старого отчёта — только ответ, без коммита", async () => {
+test("кнопка под старым сообщением — только ответ", async () => {
   const s = setup(files());
-  await s.press("fix:2026-12-20:1");
-  assert.deepEqual(s.sent.map(([method]) => method), ["answerCallbackQuery"]);
+  for (const data of ["fix:2026-12-20:1", "live:no:p1"]) await s.press(data);
+  assert.deepEqual(s.sent.map(([method]) => method), ["answerCallbackQuery", "answerCallbackQuery"]);
   assert.equal(s.commits.length, 0);
 });
 

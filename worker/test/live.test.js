@@ -1,4 +1,4 @@
-// срочное: пост, опровержение, кнопки и причины
+// срочное: пост и опровержение
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setup, BUILD } from "./setup.js";
@@ -65,31 +65,4 @@ test("черновик срочного опровергать негде", asyn
   const s = await posted({ channel: false });
   assert.deepEqual(await (await s.live({ refute: REFUTE })).json(), { ok: true, fixed: false });
   assert.equal(s.sent.length, 0);
-});
-
-test("кнопка под постом и причина отметки", async () => {
-  const s = await posted({ channel: false });
-  await s.press("live:no:p1", { id: 101 });
-  assert.equal(s.item().verdict, "no");
-  assert.deepEqual(methods(s), ["editMessageReplyMarkup", "sendMessage", "answerCallbackQuery"]);
-  await s.say("обычное заявление", "-100", { reply_to_message: { message_id: s.item().prompt } });
-  assert.equal(s.item().reason, "обычное заявление");
-  assert.equal(s.sent.at(-1)[0], "setMessageReaction");
-  await s.press("live:ok:нет", { id: 101 });
-  assert.match(s.sent.at(-1)[1].text, /Не нашла/);
-  await s.press("live:no:p1", { chat: "-200" });
-  assert.match(s.sent.at(-1)[1].text, /не отсюда/);
-});
-
-test("старый алерт: «исправить + поправка» и «не опровержение»", async () => {
-  for (const [button, sent, refuted] of [["fixpost", ["editMessageText", "sendMessage"], "detail"], ["nofix", [], undefined]]) {
-    const s = await posted();
-    const live = s.read("live");
-    live.items[0].refute = { alerted: true, level: "detail", claim: "a < b", edit: "исправлено" };
-    s.kv.live = JSON.stringify(live);
-    await s.press(`live:${button}:p1`, { id: 60 });
-    assert.deepEqual(methods(s), [...sent, "editMessageReplyMarkup", "answerCallbackQuery"]);
-    if (sent.length) assert.match(s.sent[1][1].text, /a &lt; b/);
-    assert.deepEqual([s.item().refuted, s.item().refute.done], [refuted, button]);
-  }
 });
