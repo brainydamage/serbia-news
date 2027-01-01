@@ -580,6 +580,9 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
     except Exception as exc:  # noqa: BLE001 — без проверки опровержений срочное всё равно должно идти
         traceback.print_exc()
         print(f"Live: опровержения не проверены — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
+    if now < state.get("live_after", ""):  # темы восстановлены из копии: о чём уже писали, неизвестно (backup.py)
+        print("Live: молчу после восстановления из копии", file=sys.stderr)
+        return
     day = local_day(now, tz)
     found = signals(state, now, live["asked"])
     if not found:

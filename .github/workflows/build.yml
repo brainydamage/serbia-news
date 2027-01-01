@@ -29,6 +29,12 @@ on:
         required: false
         default: false
         type: boolean
+      # вернуть темы на копию прошлого дня, если их испортила ошибка в коде (backup.py); переводы и архив остаются свежими.
+      # new — начать с того, что прочиталось: кэш и копии сломаны, а сайт должен выходить
+      state_from:
+        description: "Состояние: темы из копии за день (ГГГГ-ММ-ДД) или new"
+        required: false
+        default: ""
   push:
     branches: [main]
 
@@ -154,6 +160,13 @@ jobs:
           key: budget-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: budget-
 
+      # всё ли прочиталось: нет — остановиться или взять копию (backup.py), а не начинать молча с пустого
+      - name: Check state
+        run: python -m vestomat.backup restore
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE_FROM: ${{ inputs.state_from }}
+
       - run: python -m vestomat.build
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -228,6 +241,30 @@ jobs:
           name: stories
           path: cache/stories.json
           retention-days: 1
+
+      # копия состояния раз в день (backup.py): из неё сборка восстановится, если кэш пропадёт. Векторы пересчитать можно,
+      # но все сразу — долго, поэтому они тоже здесь
+      - name: Backup due?
+        id: backup
+        run: python -m vestomat.backup due
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Backup state
+        if: steps.backup.outputs.due == 'true' && hashFiles('cache/stories.json') != ''
+        continue-on-error: true  # копия не вышла — сайт важнее, следующая сборка попробует снова
+        uses: actions/upload-artifact@v7
+        with:
+          name: state
+          path: |
+            site/data.json
+            cache/translations.json
+            cache/archive.json
+            cache/stories.json
+            cache/story-vectors.npz
+            cache/articles.json
+          retention-days: 14
+          overwrite: true  # Re-run той же сборки
 
       # архив сайта — со своим именем на каждую попытку: при повторном запуске (Re-run) архив прошлой попытки
       # остаётся, и с одинаковыми именами деплой падает («Multiple artifacts named github-pages», 12.11)

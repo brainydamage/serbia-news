@@ -56,6 +56,7 @@ or if one of them fails, the site is still built.
 | &emsp;`daily.py` | the digest: up to five themes of the day, with a table of how each side covered them |
 | &emsp;`live.py` | urgent news: a theme picked up by 8+ outlets from 3+ sides within an hour, if Claude finds it urgent; later refutations are posted as corrections |
 | &emsp;`budget.py` | daily spending limits, in total and per step |
+| &emsp;`backup.py` | the build's state (themes, translations) lives in the Actions cache; a daily copy is kept for 14 days and restored if the cache is lost |
 | &emsp;`news_hook.py` | optional: posts each build's new items as JSON to an outside address |
 | `tools/` | scripts run by hand, not part of the build: images and maps (`icons`, `og`, `regions`), spending (`costs`), translation checks (`audit_names`, `audit_terms`), measuring how well themes are grouped (`snapshot`, `stories_*`) |
 | `worker/` | Cloudflare Worker: reports, descriptions on demand, Telegram posting and bot, feed watchdog, cost stats |

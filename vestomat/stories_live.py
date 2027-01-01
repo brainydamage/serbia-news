@@ -218,6 +218,8 @@ def run(archive: dict, sections: dict) -> None:
     day = datetime.fromisoformat(now).astimezone(LOCAL_TZ).date().isoformat()
     spend = spender(state, day)
     spend.rebuilding = bool(rebuilt)
+    if note := state.pop("restored", ""):  # backup.py: кэш пропал, взята копия
+        spend.tell(f"копия {now}", note)
     if held:
         spend.tell("раскладка заново", "⚠️ Темы просят раскладку заново (изменились правила или пропало состояние) — ≈$6, выше бюджета "
                                        "дня. Без разрешения не начинаю: новые новости идут в темы как обычно. Разрешить — запуск build "
