@@ -1,7 +1,7 @@
 # проверка стиля: ruff check (правила — ruff.toml); тесты: python -m pytest. fastembed (модель ~2 ГБ) не нужен — вместо него в тестах заглушка
 -r requirements.txt
 numpy>=2,<3
-Pillow>=10,<13
+Pillow>=13,<14
 pytest>=8,<10
 freezegun>=1.5,<2
 ruff>=0.17,<0.18
