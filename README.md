@@ -61,6 +61,7 @@ or if one of them fails, the site is still built.
 | `static/` | icons, service worker, 404 page |
 | `worker/` | Cloudflare Worker: reports, descriptions on demand, Telegram posting and bot, feed watchdog, cost stats |
 | `.github/workflows/build.yml` | build and publish |
+| `.github/workflows/worker.yml` | test and deploy the worker |
 
 Run by hand, not part of the build: `icons.py`, `og.py`, `regions.py` (images and maps), `costs.py` (spending),
 `audit_names.py`, `audit_terms.py` (translation checks), `snapshot.py`, `stories_gold.py`, `stories_replay.py`,
@@ -108,7 +109,8 @@ Article texts need `requirements-articles.txt` and themes need `requirements-sto
 downloaded on first use). Without them the build runs without those features.
 
 On GitHub the build uses the secrets `ANTHROPIC_API_KEY` and `REPORTS_TOKEN` and the variable `REPORTS_URL` (the worker's
-address). The worker's own secrets are listed in `worker/wrangler.toml`; it is deployed by hand with `wrangler deploy`.
+address). The worker's own secrets are listed in `worker/wrangler.toml`; changes in `worker/` are
+tested and deployed by `.github/workflows/worker.yml` (secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`).
 
 ## Tests
 

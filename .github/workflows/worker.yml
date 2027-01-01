@@ -1,0 +1,63 @@
+name: Deploy worker
+
+# Worker (worker/) выкладывается сам, когда меняется его код. Сайт собирает build.yml — независимо и с разницей
+# в минуты: если меняется их общий формат, worker должен понимать и старый, и новый.
+# Коммиты бота (glossary.json, stories-commands.json) этот workflow не запускают.
+# Нужны секреты CLOUDFLARE_API_TOKEN (право одно: Workers Scripts — Edit) и CLOUDFLARE_ACCOUNT_ID.
+# Секреты самого worker лежат в Cloudflare, выкладка их не меняет. Откатить: npx wrangler rollback в папке worker/
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "worker/**"
+      - ".github/workflows/worker.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+
+      - run: npm ci
+      - run: npm test
+
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::нет секретов CLOUDFLARE_API_TOKEN и CLOUDFLARE_ACCOUNT_ID"; exit 1
+          fi
+          npx wrangler deploy
+
+      # страница /costs открывается без пароля, /live — с паролем сборки и читает KV: значит, на месте и код, и секреты, и база
+      - name: Check
+        env:
+          REPORTS_URL: ${{ vars.REPORTS_URL }}
+          REPORTS_TOKEN: ${{ secrets.REPORTS_TOKEN }}
+        run: |
+          get() { curl -sS -o /dev/null -w "%{http_code}" -m 20 --retry 3 "$@"; }
+          costs=$(get "${REPORTS_URL%/*}/costs")
+          live=$(get -H "Authorization: Bearer $REPORTS_TOKEN" "${REPORTS_URL%/*}/live")
+          echo "/costs: $costs, /live: $live"
+          [ "$costs" = 200 ] && [ "$live" = 200 ]
