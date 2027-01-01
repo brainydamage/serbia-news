@@ -236,6 +236,8 @@ def skeleton_words(text: str, lowercase_only: bool = False, min_len: int = 3) ->
 # glossary.json — названия и термины, которые надо всегда переводить одинаково:
 # {"names": [{"sr": "Poštanska štedionica", "ru": "Поштанска штедионица"}, ...]}.
 # Необязательное поле note — пояснение для модели, когда слово многозначное: «Mađar» — и фамилия, и «венгр».
+# Необязательное since — время (ISO, UTC), когда запись исправили: новости с ней, ушедшие из лент раньше, один раз
+# переведутся заново в архиве (refresh_archive) — иначе на страницах тем они остались бы со старым переводом.
 # Кандидатов ищут audit_names.py (названия, переведённые по смыслу) и audit_terms.py (учреждения, партии, термины).
 GLOSSARY_FILE = Path(__file__).parent / "glossary.json"
 # сербская кириллица → латиница, с диакритикой: чтобы «НИС» совпал с «NIS», а «NIŠ» — нет
@@ -682,6 +684,48 @@ def report_results(reported: set[str], copies: dict, cache: dict, before: dict) 
         results.append({"url": url, "status": status})
     if results:
         reports_api({"results": results})
+
+
+REFRESH_LIMIT = 60  # новостей архива за сборку: остальные — в следующую
+
+
+def refresh_archive(archive: dict) -> int:
+    """Переводит заново новости архива, которых уже нет в лентах, если запись глоссария исправили (since) после того, как
+    они ушли. Что в лентах, переводит attach_translations. Меняет только ru; отметка a["again"] — чтобы один раз.
+    Запрос упал — попробуем в следующую сборку; перевод отбракован дважды — остаётся старый. Возвращает, скольких спросили."""
+    todo = []
+    for url, a in archive.items():
+        if a.get("lang") == "ru" or not a.get("ru"):
+            continue
+        since = max((e["since"] for e in glossary_for(a) if e.get("since")), default="")
+        if since and a.get("last_seen", a["seen"]) < since and a.get("again", "") < since:
+            todo.append((url, {**a, "title": split_live(a["title"])[1]}, since))
+    todo = todo[:REFRESH_LIMIT]
+    if not todo:
+        return 0
+    _, client = connect()
+    done = asked = 0
+    for start in range(0, len(todo) if client else 0, BATCH_SIZE):
+        batch = todo[start:start + BATCH_SIZE]
+        if not budget.allowed("перевод"):
+            break
+        try:
+            pairs, rejected = [(url, item) for url, item, _ in batch], {}
+            result = translate_batch(client, pairs, rejected=rejected)
+            if left := [(url, item) for url, item in pairs if url not in result]:
+                result |= translate_batch(client, left, "retry", rejected=rejected)
+        except Exception as exc:  # noqa: BLE001 — старый перевод остаётся
+            print(f"  архив не переведён заново: {type(exc).__name__}: {exc}"[:200], file=sys.stderr)
+            continue
+        for url, item, since in batch:
+            if url in result:
+                a = archive[url]
+                a["ru"] = {"title": split_live(a["title"])[0] + result[url]["title"], "summary": result[url]["summary"]}
+                done += 1
+            archive[url]["again"] = since
+            asked += 1
+    print(f"Архив: заново переведено {done} из {len(todo)} — исправлен глоссарий", file=sys.stderr)
+    return asked
 
 
 def attach_translations(sources: list[dict]) -> None:

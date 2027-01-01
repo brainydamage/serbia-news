@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
 
-from translate import SKELETON, WORDS_RE, attach_translations, reports_api
+from translate import SKELETON, WORDS_RE, attach_translations, refresh_archive, reports_api
 
 ROOT = Path(__file__).parent
 SOURCES = ROOT / "sources.json"
@@ -551,6 +551,8 @@ def update_archive(results: list[dict], fresh: set[str]) -> dict:
                 entry["marker"] = m.group(1).upper().replace("UZIVO", "UŽIVO").replace("ХИТНО", "HITNO").replace("УЖИВО", "UŽIVO")
             elif old.get("marker"):
                 entry["marker"] = old["marker"]
+            if old.get("again"):  # перевод обновлён по глоссарию (translate.refresh_archive)
+                entry["again"] = old["again"]
             titles = old.get("titles", [])
             # один адрес бывает в двух лентах с разными заголовками — правкой считаем только смену в той же ленте
             if old.get("source") == src["name"] and old["title"] != item["title"]:
@@ -1057,6 +1059,8 @@ def main() -> int:
     fresh = {r["feed"] for r in results if not r["error"] and r["feed"] not in skip}
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
     archive = update_archive(results, fresh)
+    if refresh_archive(archive):
+        ARCHIVE_FILE.write_text(json.dumps(archive, ensure_ascii=False), "utf-8")
     print(f"Архив новостей: {len(archive)} за {ARCHIVE_DAYS} дн.", file=sys.stderr)
     track_days(results, previous, archive)
     for r in results:
