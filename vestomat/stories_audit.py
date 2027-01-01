@@ -950,8 +950,7 @@ def apply_fix(state: dict, day: str, which, now: str, vectors: dict | None = Non
 
 def report(result: dict) -> list[dict]:
     """Сообщения в Telegram: только недельная сводка, для сведения. До 22.12 отчёт с кнопками шёл после каждой проверки;
-    пользователь: «не хочу больше управлять в ручном режиме, пусть сам исправляет, что ему кажется ок, а что нет — не
-    надо». Что исправлено, видно в логе сборки и в state["audit_found"]; кнопки прежних отчётов работают (apply_fix)."""
+    теперь проверка исправляет сама то, в чём уверена, а остальное отбрасывает. Что исправлено, видно в логе сборки и в state["audit_found"]; кнопки прежних отчётов работают (apply_fix)."""
     return [{"text": m} for m in _split(_week_text(result["week"], result["advice"]))] if result.get("week") else []
 
 

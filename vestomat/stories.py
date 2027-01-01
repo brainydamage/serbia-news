@@ -427,7 +427,7 @@ def _add(state: dict, sid: str, url: str, item: dict, verdict: str, now: str, pa
     ru = item.get("ru") or {}
     prev = state["items"].get(url)
     n = (prev or {}).get("n")
-    if n is None:  # короткий номер новости — для команд боту (stories_live.py): «/move 1234 s471»
+    if n is None:  # короткий номер новости — для команд боту (themes/commands.py): «/move 1234 s471»
         n = state.get("next_n", 1)
         state["next_n"] = n + 1
     state["items"][url] = {"n": n, "story": sid, "part": part or sid, "verdict": verdict, "seen": now, "source": item["source"],

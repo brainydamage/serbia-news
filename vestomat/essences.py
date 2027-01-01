@@ -18,7 +18,6 @@
 Остальное — в worker (worker/src/essence.js): вызов модели, проверка и одна правка, кэш фраз, дневной лимит расходов."""
 import json
 import os
-import re
 import sys
 import time
 import urllib.request

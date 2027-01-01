@@ -24,7 +24,6 @@ def ask_with(**decisions):
     """Модель: decisions — {номер новости: (verdict, target)}; карточки — по названию темы, остальное — пусто."""
     def ask(system, content, schema, *args, **kw):
         ask.asked.append(system)
-        data = json.loads(content)
         if system == stories.SYSTEM_PROMPT:
             out = {"decisions": [{"id": k, "verdict": v, "target": t} for k, (v, t) in decisions.items()]}
         else:

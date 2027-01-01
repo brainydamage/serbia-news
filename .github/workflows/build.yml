@@ -63,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # архив тем (stories_live.py): ушедшие из новостей темы и топ каждого дня — в ветке arhiv. Сборка дописывает
+      # архив тем (themes/archive.py): ушедшие из новостей темы и топ каждого дня — в ветке arhiv. Сборка дописывает
       # её в папке arhiv/ и коммитит (Save theme archive); на сайт она идёт как /arhiv/
       - uses: actions/checkout@v7
         with:
@@ -87,7 +87,7 @@ jobs:
       # Библиотеки тестов — в своём окружении, чтобы не менять версии у самой сборки
       - name: Tested already?
         id: tested
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: .tested
           key: tested-${{ github.sha }}
@@ -108,7 +108,7 @@ jobs:
 
       - name: Remember tested commit
         if: steps.tested.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: .tested
           key: tested-${{ github.sha }}
@@ -123,7 +123,7 @@ jobs:
 
       # модель векторов для сюжетов (stories.py, ~2 ГБ): ключ постоянный — скачивается с Hugging Face один раз
       - name: Embedding model
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: cache/fastembed
           key: fastembed-multilingual-e5-large
@@ -132,7 +132,7 @@ jobs:
       # кэш переводов — чтобы не платить за перевод одних и тех же новостей,
       # архив — все новости за последние дни для ежедневной сводки
       - name: Restore previous data
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             site/data.json
@@ -144,7 +144,7 @@ jobs:
       # сюжеты (stories_live.py) — отдельным кэшем: версия кэша зависит от списка путей, и добавленный в «data» путь
       # оставил сборку без старого кэша — без переводов и архива
       - name: Restore stories
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             cache/stories.json
@@ -155,7 +155,7 @@ jobs:
       # какие статьи уже скачаны для «сути одной фразой» (essences.py) — своим кэшем, как сюжеты: новый путь в «data»
       # сменил бы версию того кэша
       - name: Restore articles
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: cache/articles.json
           key: articles-${{ github.run_id }}
@@ -163,7 +163,7 @@ jobs:
 
       # расход на Claude API за день (budget.py)
       - name: Restore budget
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: cache/budget.json
           key: budget-${{ github.run_id }}-${{ github.run_attempt }}
@@ -194,7 +194,7 @@ jobs:
       # и после упавшей сборки: деньги она уже потратила
       - name: Save budget
         if: always() && hashFiles('cache/budget.json') != ''
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: cache/budget.json
           key: budget-${{ github.run_id }}-${{ github.run_attempt }}
@@ -211,7 +211,7 @@ jobs:
           git push -q origin HEAD:arhiv || { git pull -q --rebase origin arhiv && git push -q origin HEAD:arhiv; }
 
       - name: Save data
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             site/data.json
@@ -221,14 +221,14 @@ jobs:
 
       - name: Save articles
         if: hashFiles('cache/articles.json') != ''
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: cache/articles.json
           key: articles-${{ github.run_id }}
 
       - name: Save stories
         if: hashFiles('cache/stories.json') != ''  # сюжеты пропущены — сохранять нечего, а пустой путь роняет шаг
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             cache/stories.json

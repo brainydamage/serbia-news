@@ -92,7 +92,7 @@ without RSS are read through a Google News search by site.
 
 ## Running locally
 
-The basic build needs only Python 3.10+:
+The basic build needs only Python 3.10+; themes and tests need 3.12:
 
 ```bash
 python3 -m vestomat.build
