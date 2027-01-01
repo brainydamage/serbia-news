@@ -14,6 +14,7 @@ import trafilatura
 from trafilatura.utils import decode_file
 
 CAP = 8000
+SAME_TITLE = 0.6  # доля слов заголовка ленты в заголовке страницы, с которой это один заголовок
 
 CYR = dict(zip("абвгдђежзијклљмнњопрстћуфхцчџш", ["a", "b", "v", "g", "d", "dj", "e", "z", "z", "i", "j", "k", "l", "lj", "m", "n", "nj",
                                                   "o", "p", "r", "s", "t", "c", "u", "f", "h", "c", "c", "dz", "s"]))
@@ -276,8 +277,9 @@ def extract(raw: bytes, title: str, summary: str) -> dict:
             best = rec
     if best is None:
         return {"how": "none", "ok": False, "text": "", "title_hit": 0, "summary_hit": None}
-    # статья та же по адресу, но сайт её переписал: заголовок страницы уже другой — сверяем с ним
-    pt = page_title(raw)
-    if pt and matches(best["text"], pt, "")[0]:
-        return {**best, "ok": True, "updated": pt}
-    return {**best, "ok": False}
+    # слов заголовка и подводки в тексте мало, но заголовок страницы — тот же, что в ленте: статья та, хватит и слабого
+    # совпадения. Другой заголовок — не довод: до 02.01.2027 текст сверяли с ним самим, и так проходила любая чужая
+    # статья. Переписанные сайтом статьи проходят раньше, по тексту (02.01 — все, на 660 страницах 69 изданий)
+    tw = words(title)
+    same = bool(tw) and len(tw & words(page_title(raw))) >= SAME_TITLE * len(tw)
+    return {**best, "ok": same and matches(best["text"], title, "")[0]}
