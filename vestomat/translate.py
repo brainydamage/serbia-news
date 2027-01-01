@@ -718,7 +718,7 @@ def refresh_archive(archive: dict) -> int:
         except Exception as exc:  # noqa: BLE001 — старый перевод остаётся
             print(f"  архив не переведён заново: {type(exc).__name__}: {exc}"[:200], file=sys.stderr)
             continue
-        for url, item, since in batch:
+        for url, _, since in batch:
             if url in result:
                 a = archive[url]
                 a["ru"] = {"title": split_live(a["title"])[0] + result[url]["title"], "summary": result[url]["summary"]}

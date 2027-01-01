@@ -7,8 +7,8 @@ from datetime import datetime, timedelta
 import numpy as np
 
 from vestomat import stories
-from vestomat.themes.state import ARHIV_DIR, headline_of, headline_url, is_big, page_stories
 from vestomat.themes.model import STEPS
+from vestomat.themes.state import ARHIV_DIR, headline_of, headline_url, is_big, page_stories
 
 # название темы — её заголовок на страницах (headline_of). До 18.11 это было кодовое имя сюжета для редактора, данное
 # один раз; у темы ситуация меняется (выборы → учредительное заседание → выбор председателя), и название — по свежим

@@ -205,9 +205,11 @@ def yesterday_of(state: dict, day: str) -> dict[str, str]:
     return {sid: what.get(sid, "") for sid in prev.get("themes", [])}
 
 
-def request_of(state: dict, vectors: dict, themes: list[tuple[str, list[str]]], before: dict[str, str] = {}) -> str:
+def request_of(state: dict, vectors: dict, themes: list[tuple[str, list[str]]], before: dict[str, str] | None = None) -> str:
     """Вход модели: темы с новостями по сторонам (заголовок перевода и «что произошло»); before — сюжеты вчерашней
     сводки с тем, что о них было написано: у такой темы yesterday — вчерашний текст (what)."""
+    before = before or {}
+
     def line(u: str) -> str:
         it = state["items"][u]
         return f'{it["source"]}: {it["title"]}' + (f' — {it["what"]}' if it.get("what") else "")

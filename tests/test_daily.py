@@ -4,8 +4,8 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
-
 from fake_channel import Channel, add, theme
+
 from vestomat import daily, stories
 
 TZ = ZoneInfo("Europe/Belgrade")

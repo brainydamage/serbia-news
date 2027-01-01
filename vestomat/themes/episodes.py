@@ -4,8 +4,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 from vestomat import stories
-from vestomat.themes.state import _when
 from vestomat.themes.model import STEPS, SpendStop
+from vestomat.themes.state import _when
 
 # большая тема на странице — по эпизодам: 22.11 s9278 (учредительное заседание Скупщины, 2000 новостей за неделю)
 # сплошной лентой по дням читать было невозможно. На странице — самые горячие эпизоды сверху, как темы.

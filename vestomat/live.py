@@ -443,7 +443,7 @@ def only_new(state: dict, vectors: dict, found: list[tuple[str, list[str]]], liv
     old = set()
     # что Haiku счёл новым, спрашиваем второй раз: 19–21.12 он пропускал Барич к Opus через раз, и все ответы, кроме
     # одного, были «no». Настоящее новое событие должно пройти оба раза, а второй вопрос в 25 раз дешевле вопроса к Opus
-    for vote in range(VOTES):
+    for _ in range(VOTES):
         rest = [a for a in again if a[0] not in old]
         if rest and not vote_new(state, vectors, rest, live, now, tz, client, spend, old):
             break
@@ -457,7 +457,7 @@ def gate(state: dict, vectors: dict, found: list[tuple[str, list[str]]], live: d
     if not found or not getattr(spend, "allowed", lambda _: True)("срочное фильтр"):
         return found
     sure, usd = {k: "" for k in range(len(found))}, 0.0  # номер темы → причина последнего «нет»
-    for vote in range(VOTES):
+    for _ in range(VOTES):
         ask = sorted(sure)
         if not ask:
             break

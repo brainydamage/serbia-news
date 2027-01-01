@@ -82,7 +82,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
 
-      # тесты — один раз на коммит, до сборки: не прошли — сайт остаётся прежним. Итог помним по коммиту, а не проверяем
+      # стиль и тесты — один раз на коммит, до сборки: не прошли — сайт остаётся прежним. Итог помним по коммиту, а не проверяем
       # только пуши: очередь (concurrency) может заменить сборку пуша плановой, и она выложила бы непроверенный код.
       # Библиотеки тестов — в своём окружении, чтобы не менять версии у самой сборки
       - name: Tested already?
@@ -101,7 +101,8 @@ jobs:
         if: steps.tested.outputs.cache-hit != 'true'
         run: |
           python -m venv "$RUNNER_TEMP/tests"
-          "$RUNNER_TEMP/tests/bin/pip" install -q -r requirements-dev.txt
+          "$RUNNER_TEMP/tests/bin/pip" install -q -r requirements-dev.txt -c requirements-lock.txt
+          "$RUNNER_TEMP/tests/bin/ruff" check
           "$RUNNER_TEMP/tests/bin/python" -m pytest -q -p no:cacheprovider
           npm test --prefix worker
           date -u > .tested
@@ -113,12 +114,12 @@ jobs:
           path: .tested
           key: tested-${{ github.sha }}
 
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt -c requirements-lock.txt
 
-      - run: pip install -r requirements-stories.txt
+      - run: pip install -r requirements-stories.txt -c requirements-lock.txt
         continue-on-error: true
 
-      - run: pip install -r requirements-articles.txt
+      - run: pip install -r requirements-articles.txt -c requirements-lock.txt
         continue-on-error: true
 
       # модель векторов для сюжетов (stories.py, ~2 ГБ): ключ постоянный — скачивается с Hugging Face один раз

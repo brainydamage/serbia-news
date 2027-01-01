@@ -111,7 +111,8 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 ```
 
 Article texts need `requirements-articles.txt` and themes need `requirements-stories.txt` (plus a ~2 GB embedding model,
-downloaded on first use). Without them the build runs without those features.
+downloaded on first use). Without them the build runs without those features. GitHub Actions installs the exact versions
+from `requirements-lock.txt`; to get the same ones, add `-c requirements-lock.txt` (Python 3.12).
 
 On GitHub the build uses the secrets `ANTHROPIC_API_KEY` and `REPORTS_TOKEN` and the variable `REPORTS_URL` (the worker's
 address). The worker's own secrets are listed in `worker/wrangler.toml`; changes in `worker/` are
@@ -120,14 +121,15 @@ tested and deployed by `.github/workflows/worker.yml` (secrets `CLOUDFLARE_API_T
 ## Tests
 
 ```bash
-.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pip install -r requirements-dev.txt -c requirements-lock.txt
+.venv/bin/ruff check
 .venv/bin/python -m pytest
 npm test --prefix worker
 ```
 
-They use no network, no API key and no embedding model: feeds are made up, Claude and the vectors are stubbed. Among them
-are two full builds in a row, the second with almost all feeds down. GitHub Actions runs the tests once per commit before
-building; if they fail, the site stays as it was. The worker tests need Node 22.15+ and no `npm install`.
+The tests use no network, no API key and no embedding model: feeds are made up, Claude and the vectors are stubbed. Among them
+are two full builds in a row, the second with almost all feeds down. GitHub Actions runs the style check (`ruff.toml`) and the
+tests once per commit before building; if they fail, the site stays as it was. The worker tests need Node 22.15+ and no `npm install`.
 
 ## Credits
 

@@ -4,12 +4,11 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from test_themes import NOW, consistent, two_themes  # noqa: F401 — two_themes — fixture
 
 from vestomat import budget, stories
 from vestomat.themes import commands, model, names
 from vestomat.themes import state as theme_state
-
-from test_themes import NOW, consistent, two_themes  # noqa: F401 — two_themes — fixture
 
 LATER = "2026-12-30T13:00:00+00:00"
 

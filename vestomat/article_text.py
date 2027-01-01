@@ -4,8 +4,13 @@
 Порядок: trafilatura по очищенному DOM (корень — у h1 с заголовком из ленты, без чужих <article>, блоков «по теме»,
 комментариев) и JSON-LD articleBody — из прошедших проверку берём более длинный; потом тот же DOM в режиме recall,
 потом вся страница. Берём первый вариант, прошедший проверку «это та статья». Потом чистим строки и режем хвост."""
-import html as html_mod, json, re, unicodedata
-import lxml.html, trafilatura
+import html as html_mod
+import json
+import re
+import unicodedata
+
+import lxml.html
+import trafilatura
 from trafilatura.utils import decode_file
 
 CAP = 8000
@@ -122,7 +127,7 @@ def tidy(text: str, title: str) -> str:
     total = sum(len(l) for l in lines) or 1
     seen = 0
     tw = words(title)
-    for i, l in enumerate(lines):
+    for l in lines:
         l = re.sub(r"\s*BONUS VIDEO:?\s*$", "", l, flags=re.I)
         l = re.sub(r"\s*View this post on Instagram.*?A post shared by [^)]*\)\s*", " ", l).strip()
         l = re.sub(r"\s*(A post shared by|Pogledajte ovu objavu na Instagramu).*$", "", l).strip()
