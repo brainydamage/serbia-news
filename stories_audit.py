@@ -22,6 +22,8 @@ import stories
 AUDIT_HOURS = (17,)  # по Белграду, до вечерней сводки; до 22.12 — (11, 17, 23), $0.4–0.55 в день
 # что положила раскладка, не перечитываем: 14–21.12 из 12,4 тыс. таких новостей чужими были 122 (1%), а из 938 пришедших
 # склейкой — 408. Проверка читает новости склейки, копии и команды, состав больших тем и ищет дубли
+# Слабый join (сходство ниже RECHECK_SIM) с 01.01 читаем: с него начинается чужое дело в теме, а следующие новости о нём
+# ложатся уже с высоким сходством — к первой. 31.12 за четырьмя такими в дело о Данке Илич пришли ещё 18 (followers)
 AUDIT_SKIP = {"раскладка"}
 AUDIT_MODEL, AUDIT_EFFORT = stories.SONNET, "medium"
 AUDIT_PRICE = stories.PRICES[stories.SONNET]  # вход / выход за 1M токенов, $
@@ -39,7 +41,7 @@ ADVICE_PER_FINDING = 5  # сколько новостей находки идё�
 # чужое, на примерах того дня
 AUDIT_PROMPT = f"""Ты проверяешь темы агрегатора новостей о Сербии перед показом читателям. {stories.RULES}
 
-Вход — JSON: stories — темы, id вида S…: name — название темы, event — её ситуация (если определена), whole — у большой темы: самые типичные её новости за всё время; ситуация большой темы — вся тема по name и whole, а не её первый эпизод; known — несколько её последних новостей, проверенных раньше; news — новые новости темы, их и проверяешь: n — номер, t — время UTC, source — издание, what — что произошло.
+Вход — JSON: stories — темы, id вида S…: name — название темы, event — её ситуация (если определена), whole — у большой темы: самые типичные её новости за всё время; ситуация большой темы — вся тема по name и whole, а не её первый эпизод; known — несколько её последних новостей, проверенных раньше; news — новые новости темы, их и проверяешь: n — номер, t — время UTC, source — издание, what — что произошло, lead — начало подводки (есть не у всех).
 Для каждой темы верни findings — новые новости, которым в ней не место: они про другую ситуацию, а общие с темой только участник, ведомство, город или область. Эпизоды, развитие, последствия, реакции и споры той же ситуации — на месте, даже если это отдельное событие.
 Сверяй новость с ситуацией всей темы, а не с одним её эпизодом. Всё, что сказано или случилось на том же заседании, съезде или процессе, — его эпизод, о чём бы ни говорили: выступления на любой предмет, перепалки, инциденты в зале и на галерее, мелочи о самих участниках; пресс-конференции и заявления участников о нём — реакция. Так, в теме учредительного заседания Скупщины на месте перепалка Вучича и Фриц в зале о навесе в Нови-Саде, перевязанный палец Вучича на заседании и пресс-конференция депутатов после него. Чужое — другое дело или событие, с которым тему связывают только общие люди, ведомство или слова: в теме «Задержания по делу фонда ПИО в Бачкой Паланке» — задержание Павле Бихали по делу о деньгах на избирательную кампанию.
 У находки: kind — foreign; news — номера n (новости про одну и ту же чужую ситуацию — в одной находке); why — одной фразой, почему им здесь не место; sure — true, если повод новости явно другой (другое дело, событие или процесс) и с темой её связывают только участник, место или фон; false — если она может оказаться эпизодом, развитием или реакцией на ситуацию темы. Уверенные находки исправляются сами, без редактора. Всё на месте — пустой findings."""
@@ -119,7 +121,7 @@ PLACE_BATCH = 15  # групп в одном запросе
 VERIFY_PROMPT = f"""Ты перепроверяешь находки проверки тем агрегатора новостей о Сербии. {stories.RULES}
 
 Проверка сочла группы новостей чужими в их темах. Она часто ошибается: принимает эпизод, развитие или реакцию за другую ситуацию, судит по одному слову новости или по узкому названию темы, а не по самой теме.
-Вход — JSON: stories — темы, id вида S…: name — название, event — ситуация (если определена), whole — у большой темы: самые типичные её новости за всё время, её ситуация — вся тема по name и whole, а не первый эпизод; news — несколько других её новостей; groups — находки, id вида G…: story — тема, где лежат новости; claim — почему проверка сочла их чужими; news — новости, id вида N…: title — заголовок, what — что произошло, near — самая похожая на неё другая новость той же темы.
+Вход — JSON: stories — темы, id вида S…: name — название, event — ситуация (если определена), whole — у большой темы: самые типичные её новости за всё время, её ситуация — вся тема по name и whole, а не первый эпизод; news — несколько других её новостей; groups — находки, id вида G…: story — тема, где лежат новости; claim — почему проверка сочла их чужими; news — новости, id вида N…: title — заголовок, what — что произошло, lead — начало подводки (есть не у всех), near — самая похожая на неё другая новость той же темы.
 Для каждой новости сначала event — её повод одной фразой по самой новости: кто что сделал или что произошло. Потом link — как этот повод связан с ситуацией темы (по name, event, whole и её новостям, а не по одному названию; claim — только подсказка, где искать, сверяй сам):
 {stories.LINKS}
 Для каждой группы ещё name: если её новости на месте (same, development, consequence, reaction), а название темы их не покрывает — называет один этап, лишь часть её случаев или устарело, хотя по своим новостям тема шире, — название, которое покрывает всю тему, по-русски, в стиле её названия, до 80 знаков; иначе пустая строка."""
@@ -309,13 +311,49 @@ def todo(state: dict, slot: str) -> tuple[list[str], list[list[str]]]:
     return sids, chunks
 
 
+def _skipped(it: dict) -> bool:
+    """Новость проверка не читает: её положила раскладка, и не слабым join."""
+    if _path(it)[0] not in AUDIT_SKIP:
+        return False
+    step = next((h for h in reversed(it.get("history", [])) if h["story"] == it["story"]), {})
+    return not (step.get("why") == "join" and step.get("sim", 1) < stories.RECHECK_SIM)
+
+
+def followers(state: dict, f: dict, vectors: dict) -> list[int]:
+    """Новости, пришедшие в тему вслед за находкой: раскладка и копии, похожие на неё больше, чем на то, что лежало в теме
+    до неё. По порядку: каждая пополняет ту или другую сторону."""
+    import numpy as np
+
+    items, sid = state["items"], f["story"]
+    found = set(f["news"])
+    urls = sorted((u for u in state["stories"][sid]["urls"] if u in vectors), key=lambda u: arrived(items[u], sid))
+    theirs = [u for u in urls if items[u]["n"] in found]
+    if not theirs:
+        return []
+    start = arrived(items[theirs[0]], sid)
+    ours = [u for u in urls if arrived(items[u], sid) < start and items[u]["n"] not in found]
+    if not ours:
+        return []
+    out = []
+    for u in urls:
+        if items[u]["n"] in found or arrived(items[u], sid) < start:
+            continue
+        near = [float((np.stack([vectors[v] for v in side]) @ vectors[u]).max()) for side in (theirs, ours)]
+        if near[0] > near[1] and _path(items[u])[0] in ("раскладка", "копия"):
+            theirs.append(u)
+            out.append(items[u]["n"])
+        else:
+            ours.append(u)
+    return out
+
+
 def new_news(state: dict, sid: str, since: str) -> list[str]:
     """Новости темы, пришедшие в неё после since (ISO; пустая строка — все)."""
     # до 18.11 в audit_seen было число новостей, а не время: такую тему проверяем целиком
     since = since if isinstance(since, str) else ""
     urls = state["stories"][sid]["urls"]
     return [u for u in urls if arrived(state["items"][u], sid) > since
-            and _path(state["items"][u])[0] not in AUDIT_SKIP]
+            and not _skipped(state["items"][u])]
 
 
 def theme_view(state: dict, sid: str, vectors: dict | None) -> dict:
@@ -336,12 +374,15 @@ def request(state: dict, chunk: list[str], vectors: dict | None = None) -> str:
 
     def row(u: str) -> dict:
         return {"n": items[u]["n"], "t": items[u]["seen"][5:16], "source": items[u]["source"],
-                "what": items[u].get("what") or items[u]["title"]}
+                "what": items[u].get("what") or items[u]["title"]} | ({"lead": items[u]["lead"]} if items[u].get("lead") else {})
 
     out = []
     for k, sid in enumerate(chunk):
         new = new_news(state, sid, seen.get(sid, ""))
-        known = [u for u in state["stories"][sid]["urls"] if u not in set(new)][-AUDIT_KNOWN:]
+        known = [u for u in state["stories"][sid]["urls"] if u not in set(new)]
+        # что было в теме до новых: пришедшие вслед за чужой новостью похожи на неё, и рядом с ними она своя
+        first = min(arrived(items[u], sid) for u in new)
+        known = ([u for u in known if arrived(items[u], sid) < first] or known)[-AUDIT_KNOWN:]
         out.append({"id": f"S{k}"} | theme_view(state, sid, vectors)
                    | {"known": [items[u].get("what") or items[u]["title"] for u in known],
                       "news": [row(u) for u in new]})
@@ -465,6 +506,11 @@ def finish(state: dict, sent: dict, answers: dict[int, dict], usd: float, ask, v
 
     for f in found:  # как попали — до исправления: после него последний шаг истории — сама проверка
         f["came"] = dict(Counter(_path(items[by_n[n]])[0] for n in f["news"] if n in by_n))
+    for f in found:  # до перепроверки: иначе новость сравнят с её же продолжением, и она покажется своей
+        if vectors and "parts" not in f and any(not _skipped(items[by_n[n]]) and _path(items[by_n[n]])[0] == "раскладка" for n in f["news"]):
+            f["first"] = len(f["news"])
+            f["news"] = sorted(set(f["news"]) | (set(followers(state, f, vectors)) - taken))
+            taken |= set(f["news"])
     suspected = {n for f in found if "parts" not in f for n in f["news"]}
     if found:
         usd += verify(state, found, vectors, ask)
@@ -486,7 +532,8 @@ def finish(state: dict, sent: dict, answers: dict[int, dict], usd: float, ask, v
         usd += place(state, sure, vectors, ask)
     fixed = 0
     for f in real:
-        share = len(f["news"]) / max(len(state["stories"].get(f["story"], {}).get("urls", [])), 1)
+        # доля — без пришедших вслед: отдельное дело могло занять и больше половины темы
+        share = f.get("first", len(f["news"])) / max(len(state["stories"].get(f["story"], {}).get("urls", [])), 1)
         if f["sure"] and not f.get("stay") and share <= AUTO_SHARE:
             _fix(state, f, now, vectors)
             fixed += len(f["done"]["moves"])
@@ -682,6 +729,8 @@ def verify(state: dict, found: list[dict], vectors: dict | None, ask) -> float:
             news = []
             for j, u in enumerate(shown):
                 row = {"id": f"N{j}", "title": items[u]["title"], "what": items[u].get("what") or ""}
+                if items[u].get("lead"):
+                    row["lead"] = items[u]["lead"]
                 if matrix is not None and u in vectors:
                     sims = matrix @ vectors[u]
                     best = int(sims.argmax())

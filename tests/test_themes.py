@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 import stories
+import stories_audit
 import stories_live
 
 NOW, LATER = "2026-12-30T10:00:00+00:00", "2026-12-30T13:00:00+00:00"
@@ -169,4 +170,61 @@ def test_state_survives_disk(two_themes, monkeypatch, tmp_path):
 def test_fingerprint():
     """Сменились правила раскладки (промпты, модели, пороги stories.py): темы попросят раскладку заново, это ≈$6.
     Раскладка прежняя годится — впишите прежний отпечаток в stories_live.SAME_RULES; потом обновите его здесь."""
-    assert stories_live.fingerprint() == "35fe8f4695"
+    assert stories_live.fingerprint() == "f2003f7926"
+
+
+def test_recheck_sees_lead(two_themes):
+    """31.12: о каком деле речь, было сказано только в подводке — перепроверка должна её видеть."""
+    state, vectors = two_themes
+    url, item = news("z1", "D", ru={"title": "z1", "summary": "в гараже правительства"})
+    vectors[url] = vector(-0.6)  # 0.825 к s0 — слабый join
+    seen = []
+
+    def ask(system, content, schema, *args, **kw):
+        if system == stories.SYSTEM_PROMPT:
+            return {"decisions": [{"id": "N0", "verdict": "join", "target": "S0"}]}, {"in": 1, "out": 1, "usd": 0.0}
+        seen.extend(json.loads(content)["news"])
+        return {"news": [{"id": "N0", "event": "другое дело", "link": "repeat"}]}, {"in": 1, "out": 1, "usd": 0.0}
+
+    stories.CANDIDATE_SIM, old = 0.8, stories.CANDIDATE_SIM
+    try:
+        stories._decide(state, [(url, item)], LATER, vectors, ask)
+    finally:
+        stories.CANDIDATE_SIM = old
+    assert seen[0]["lead"] == "в гараже правительства"
+    assert state["items"][url]["story"] not in ("s0", "s1")
+    consistent(state)
+
+
+def test_audit_moves_foreign_case_with_followers(two_themes):
+    """Чужое дело началось со слабого join, следующие легли к нему уже с высоким сходством: проверка выносит все."""
+    state, vectors = two_themes
+    for k, (url, angle, sim) in enumerate([("z1", 0.6, 0.85), ("z2", 0.62, 0.97), ("z3", 0.64, 0.97), ("z4", 0.66, 0.98), ("a4", 0.02, 0.99)]):
+        stories._add(state, "s0", *news(url, "DEFGH"[k], ru={"title": url, "summary": "гараж"}), "join",
+                     f"2026-12-30T1{k + 1}:00:00+00:00", "s0", sim)
+        vectors[url] = vector(angle)
+    n = {u: it["n"] for u, it in state["items"].items()}
+    state["top"] = {"2026-12-30": {"s0": 1.0}}
+    state["audit_seen"] = {"s0": NOW}
+    asked = {}
+
+    def ask(system, content, schema, *args, **kw):
+        data, out = json.loads(content), {k: [] for k in schema["properties"]}
+        asked[system] = data
+        if system == stories_audit.AUDIT_PROMPT:
+            out = {"stories": [{"id": "S0", "findings": [{"kind": "foreign", "news": [n["z1"]], "why": "другое дело", "sure": True}]}]}
+        elif system == stories_audit.VERIFY_PROMPT:
+            out = {"groups": [{"id": g["id"], "name": "", "news": [{"id": x["id"], "event": "", "link": "repeat"} for x in g["news"]]}
+                              for g in data["groups"]]}
+        elif system == stories_audit.PLACE_PROMPT:
+            out = {"groups": [{"id": "G0", "event": "", "target": ""}]}
+        return out, {"in": 1, "out": 1, "usd": 0.0}
+
+    stories_audit.run(state, "2026-12-30T17", ask, "2026-12-30T17:00:00+00:00", vectors)
+    sent = asked[stories_audit.AUDIT_PROMPT]["stories"][0]
+    assert [x["n"] for x in sent["news"]] == [n["z1"]] and sent["news"][0]["lead"] == "гараж"  # сильные join не читаем
+    assert sent["known"] == ["a1", "a2", "a3"]  # не z2–z4
+    theme = state["items"]["z1"]["story"]
+    assert theme != "s0" and set(state["stories"][theme]["urls"]) == {"z1", "z2", "z3", "z4"}
+    assert set(state["stories"]["s0"]["urls"]) == {"a1", "a2", "a3", "a4"}
+    consistent(state)

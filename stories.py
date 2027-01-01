@@ -142,7 +142,8 @@ SCHEMA = {
 
 RECHECK_PROMPT = f"""Ты проверяешь, правильно ли новости разложены по темам агрегатора новостей о Сербии. {RULES}
 
-Вход — JSON: stories — темы, id вида S…: name — название темы на сайте, если есть; event — ситуация темы, если уже определена; whole — у большой темы: самые типичные её новости за всё время, её ситуация — вся тема по name и whole, а не первый эпизод; news — несколько новостей (что произошло); news — новости, id вида N…, каждая уже добавлена в тему story: time — когда пришла (UTC), title — заголовок, what — что произошло.
+Вход — JSON: stories — темы, id вида S…: name — название темы на сайте, если есть; event — ситуация темы, если уже определена; whole — у большой темы: самые типичные её новости за всё время, её ситуация — вся тема по name и whole, а не первый эпизод; news — несколько новостей (что произошло); news — новости, id вида N…, каждая уже добавлена в тему story: time — когда пришла (UTC), title — заголовок, what — что произошло, lead — начало подводки (бывает пустым).
+Совпавшие число, должность или приговор («семеро полицейских», «продлён арест») ещё не значат, что дело то же: сверяй по lead, кто пострадал, где и когда это было, какой суд и какая прокуратура.
 Для каждой новости сначала event — её повод одной фразой по самой новости: кто что сделал или что произошло и когда. Потом link — как этот повод связан с ситуацией темы (её event; у большой темы — с ситуацией по name и whole; нет ни того, ни другого — с тем, о чём её новости):
 {LINKS}"""
 
@@ -359,6 +360,16 @@ def text_of(item: dict) -> str:
     return item.get("what") or ru.get("title") or item["title"]
 
 
+LEAD_MAX = 240  # знаков подводки
+
+
+def lead_of(item: dict) -> str:
+    """Начало подводки. Заголовок и what дела не называют: 31.12 «Жмиричу продлён арест, семерых полицейских отпустили»
+    (студенты в гараже правительства) легла в дело других семерых полицейских (подозреваемые в убийстве Данки Илич),
+    и перепроверка оставила её там — о каком деле речь, было сказано только в подводке."""
+    return ((item.get("ru") or {}).get("summary") or item.get("summary") or "")[:LEAD_MAX]
+
+
 def embed(texts: list[str]) -> np.ndarray:
     """Векторы единичной длины. Модель скачивается при первом вызове (~2 ГБ) и дальше берётся из кэша."""
     from fastembed import TextEmbedding
@@ -426,6 +437,8 @@ def _add(state: dict, sid: str, url: str, item: dict, verdict: str, now: str, pa
     step = {"t": now, "why": verdict, "story": sid, "part": part or sid}
     if sim is not None:
         step["sim"] = round(sim, 3)
+        if verdict == "join" and sim < RECHECK_SIM and (lead := lead_of(item)):  # её прочтёт и проверка дня
+            state["items"][url]["lead"] = lead
     if prev:
         step["from"] = prev["story"]
     state["items"][url]["history"].append(step)
@@ -629,7 +642,7 @@ def _recheck_requests(state: dict, batch: list[tuple[str, dict]], weak: list[tup
         mine = [(n, a) for n, a, m in weak if m == model]
         content = json.dumps({"stories": [shown[a] for a in dict.fromkeys(a for _, a in mine)],
                               "news": [{"id": f"N{n}", "story": a, "time": _when(now), "title": state["items"][batch[n][0]]["title"],
-                                        "what": batch[n][1].get("what", "")} for n, a in mine]}, ensure_ascii=False)
+                                        "what": batch[n][1].get("what", ""), "lead": lead_of(batch[n][1])} for n, a in mine]}, ensure_ascii=False)
         requests.append({"model": model, "content": content,
                          "news": [[f"N{n}", batch[n][0], state["items"][batch[n][0]]["story"]] for n, _ in mine]})
     return requests
