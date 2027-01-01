@@ -1,5 +1,5 @@
-// Команды темам: разбор, кнопки под отчётом проверки, запись в ветку commands, ответы сборки (/stories).
-import { belgrade, json, KEEP_SECONDS, telegram } from "./common.js";
+// Команды темам: разбор, запись в ветку commands, ответы сборки (/stories).
+import { belgrade, json, telegram } from "./common.js";
 import { fromBase64, githubHeaders, REPO, toBase64 } from "./github.js";
 
 // команды — не код: они лежат в своей ветке, чтобы не засорять историю main (до 01.01.2027 — коммитами в main)
@@ -49,66 +49,6 @@ export function storyCommand(line) {
   return head.startsWith("/") && ["/move", "/split", "/unmerge", "/merge", "/rename"].includes(head) ? { do: "bad" } : null;
 }
 
-// кнопки под отчётом проверки сюжетов. Находка («fix:2026-11-14:7») — не команда, а отметка: нажатие ставит или снимает
-// TICK перед текстом кнопки. «fixgo:2026-11-14» — «Применить отмеченные»: все отмеченные находки дня со всех сообщений
-// отчёта — одним коммитом в ветку commands, то есть одной сборкой; их кнопки снимаем. До 08.12 каждая кнопка
-// сразу коммитила свою команду: десять нажатий — десять коммитов и сборок (лишние GitHub отменял в очереди).
-// «fix:день:sure» (все уверенные) — сразу, как раньше. Отметки живут в самих кнопках сообщений, копия клавиатур дня —
-// в KV «fix:день»: так «Применить» видит отметки и в других сообщениях отчёта
-const TICK = "✅ ";
-const APPLY = "Применить отмеченные";
-const ticked = b => b.text.startsWith(TICK);
-const isFinding = b => /^fix:\d{4}-\d\d-\d\d:\d+(:s)?$/.test(b.callback_data);
-// у сообщения с находками — ряд «Применить» последним (отчёты до 08.12 пришли без него)
-function withApply(rows, day) {
-  const kept = rows.filter(row => !row.some(b => b.callback_data.startsWith("fixgo:")));
-  return kept.flat().some(isFinding) ? [...kept, [{ text: APPLY, callback_data: `fixgo:${day}` }]] : kept;
-}
-
-export async function storyButton(env, query) {
-  const answer = text => telegram(env, "answerCallbackQuery", { callback_query_id: query.id, text });
-  const message = query.message;
-  if (!message || String(message.chat?.id) !== String(env.TELEGRAM_CHAT_ID)) return answer("Эта кнопка не отсюда");
-  const data = String(query.data || "");
-  const fix = data.match(/^fix:(\d{4}-\d\d-\d\d):(sure|\d+)(:s)?$/);
-  const go = data.match(/^fixgo:(\d{4}-\d\d-\d\d)$/);
-  if (!fix && !go) return answer("Не знаю такой кнопки");
-  const day = (fix || go)[1];
-  const key = `fix:${day}`;
-  try {
-    const keyboards = (await env.REPORTS.get(key, "json")) || {};
-    keyboards[message.message_id] = message.reply_markup?.inline_keyboard || [];
-    const edit = async (id, rows) => {
-      keyboards[id] = rows;
-      await telegram(env, "editMessageReplyMarkup", { message_id: Number(id), reply_markup: { inline_keyboard: rows } });
-    };
-    if (fix && fix[2] !== "sure") {  // отметить или снять
-      const rows = keyboards[message.message_id].map(row => row.map(b => b.callback_data !== data ? b
-        : { ...b, text: ticked(b) ? b.text.slice(TICK.length) : TICK + b.text }));
-      await edit(message.message_id, withApply(rows, day));
-      await env.REPORTS.put(key, JSON.stringify(keyboards), { expirationTtl: KEEP_SECONDS });
-      const n = Object.values(keyboards).flat(2).filter(b => isFinding(b) && ticked(b)).length;
-      return answer(n ? `Отмечено: ${n}. Нажми «${APPLY}»` : "Ничего не отмечено");
-    }
-    const picked = fix ? [{ do: "fix", day, which: "sure" }]
-      : [...new Set(Object.values(keyboards).flat(2).filter(b => isFinding(b) && ticked(b)).map(b => b.callback_data))]
-        .map(d => ({ do: "fix", day, which: Number(d.split(":")[2]) }));
-    if (!picked.length) return answer("Ничего не отмечено: нажми на находки, потом «Применить»");
-    const text = await addStoryCommands(env, picked, message.message_id);
-    await answer("Записала: применится в ближайшей сборке");
-    // снять применённое: отмеченные находки (после «все уверенные» — и уверенные, «:s»)
-    const gone = fix ? b => b.callback_data === data || b.callback_data.endsWith(":s") : b => isFinding(b) && ticked(b);
-    for (const [id, keyboard] of Object.entries(keyboards)) {
-      const rows = withApply(keyboard.map(row => row.filter(b => !gone(b))).filter(row => row.length), day);
-      if (JSON.stringify(rows) !== JSON.stringify(keyboard)) await edit(id, rows);
-    }
-    await env.REPORTS.put(key, JSON.stringify(keyboards), { expirationTtl: KEEP_SECONDS });
-    await telegram(env, "sendMessage", { text, reply_parameters: { message_id: message.message_id } });
-  } catch (error) {
-    await answer(`Не получилось: ${error.message}`.slice(0, 200));
-  }
-}
-
 // stories-commands.json в ветке commands — по команде на строку; id растёт, сборка применяет те, что новее последней
 // применённой. Поэтому файла нет — ошибка, а не пустой список: с новым счётом id команды молча не применились бы.
 // Без бота в ту же ветку пишет tools/command.py
@@ -129,7 +69,6 @@ export async function addStoryCommands(env, commands, messageId) {
     const kept = list.slice(-COMMANDS_KEEP);
     const text = `{\n  "commands": [\n${kept.map(c => `    ${JSON.stringify(c)}`).join(",\n")}\n  ]\n}\n`;
     const label = commands.map(c => c.do === "move" ? `move ${[c.news].flat().join(" ")} → ${c.to}` : c.do === "split" ? `split ${c.parts.join(" ")}`
-      : c.do === "fix" ? `fix ${c.day} ${c.which === "sure" ? "все уверенные" : "находка " + c.which}`
       : c.do === "merge" ? `merge ${c.story} → ${c.to}`
       : c.do === "rename" ? (c.name ? `rename ${c.story} → «${c.name}»` : `rename ${c.story} — название даст модель`)
       : `unmerge ${c.story}`);
@@ -162,24 +101,12 @@ async function startBuild(env) {
 
 export async function storyResults(request, env) {
   const { results } = await request.json();
-  const reports = {};  // день → {id сообщения: кнопки} — кнопки отчёта, отправленные сейчас
   for (const r of (Array.isArray(results) ? results : []).slice(0, 20)) {
     const text = String(r?.text || "").slice(0, 1000);
     if (!text) continue;
     const payload = { text };
-    let rows = (Array.isArray(r.buttons) ? r.buttons : []).filter(Array.isArray)
-      .map(row => row.filter(b => b?.text && b?.data).map(b => ({ text: String(b.text).slice(0, 64), callback_data: String(b.data).slice(0, 64) })))
-      .filter(row => row.length);
-    const day = rows.flat().map(b => b.callback_data.match(/^fix:(\d{4}-\d\d-\d\d):/)?.[1]).find(Boolean);
-    if (day) rows = withApply(rows, day);
-    if (rows.length) payload.reply_markup = { inline_keyboard: rows };
     if (Number.isInteger(r.message)) payload.reply_parameters = { message_id: r.message, allow_sending_without_reply: true };
-    const sent = await telegram(env, "sendMessage", payload);
-    if (sent && day) (reports[day] ||= {})[sent.message_id] = rows;
-  }
-  for (const [day, sent] of Object.entries(reports)) {
-    const keyboards = (await env.REPORTS.get(`fix:${day}`, "json")) || {};
-    await env.REPORTS.put(`fix:${day}`, JSON.stringify({ ...keyboards, ...sent }), { expirationTtl: KEEP_SECONDS });
+    await telegram(env, "sendMessage", payload);
   }
   return json({ ok: true });
 }

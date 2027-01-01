@@ -130,7 +130,7 @@ def _apply(state: dict, vectors: dict, now: str, c: dict, by_n: dict) -> str:
         state.setdefault("named_t", {})[c["story"]] = ""
         state.setdefault("named_at", {})[c["story"]] = 0
         return f"{c['story']} будет назван заново (сейчас «{state.get('names', {}).get(c['story'], '—')}»)"
-    if c["do"] == "fix":  # кнопка отчёта проверки дня
+    if c["do"] == "fix":  # находка проверки дня: исправить или вернуть (tools/command.py)
         return stories_audit.apply_fix(state, c["day"], c["which"], now, vectors)
     if c["do"] == "split":
         known = {it["part"] for it in state["items"].values() if it.get("story")}

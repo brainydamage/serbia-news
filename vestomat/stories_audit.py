@@ -10,7 +10,7 @@
 с которыми Haiku согласен, применяются сразу (_fix). Остальное не трогает и никого не спрашивает: с 22.12 отчёта с
 кнопками нет (report). Раз в неделю — сводка: сколько прочитано и чужого, что исправлено, откуда ошибки, и закономерности
 (state["audit_errors"]). Итоги проверки — в state["audits"][день T час]; находки — в state["audit_found"][день],
-с номерами подряд за день: кнопка отчёта («fix:день:находка», worker) знает только день. Уже отмеченные новости — в state["audited_news"].
+с номерами подряд за день: команда fix (tools/command.py) знает только день. Уже отмеченные новости — в state["audited_news"].
 До 18.11 проверка была раз в сутки и читала каждый изменившийся сюжет целиком (Opus, $0.3–0.65 за вечер).
 """
 import json
@@ -553,7 +553,7 @@ def finish(state: dict, sent: dict, answers: dict[int, dict], usd: float, ask, v
         advice = answer["advice"]
     found += names + dups
     before = state.get("audit_found", {}).get(day, [])
-    for k, f in enumerate(found, len(before) + 1):  # номера подряд за день: кнопка знает только день
+    for k, f in enumerate(found, len(before) + 1):  # номера подряд за день: команда fix знает только день
         f["id"] = k
     state["audit_found"] = {d: v for d, v in sorted({**state.get("audit_found", {}), day: before + found}.items())[-AUDIT_DAYS:]}
     # отклонённые перепроверкой — тоже: иначе проверка находила бы их снова в каждом прогоне
@@ -824,7 +824,7 @@ def _remedy(state: dict, finding: dict) -> tuple[str, str]:
 def _fix(state: dict, f: dict, now: str, vectors: dict | None = None, pin: bool = True) -> str:
     """Убрать находку: новости, всё ещё лежащие в её теме, и их копии — туда, куда велит _remedy. Что сделано —
     в f["done"] (откуда каждая новость ушла и какие запреты склейки добавлены): по нему _undo вернёт как было.
-    pin — закрепить название (кнопка); сама проверка не закрепляет: тема разовьётся — модель назовёт её заново."""
+    pin — закрепить название (команда fix); сама проверка не закрепляет: тема разовьётся — модель назовёт её заново."""
     items, vectors = state["items"], vectors or {}
     by_n = {it["n"]: u for u, it in items.items() if it.get("story")}
     source = f["story"]
@@ -924,7 +924,7 @@ def _undo(state: dict, f: dict, now: str) -> str:
 
 
 def apply_fix(state: dict, day: str, which, now: str, vectors: dict | None = None) -> str:
-    """Кнопка отчёта: which — номер находки дня или "sure" — все уверенные. Исправленную сама находку кнопка
+    """Команда fix (tools/command.py): which — номер находки дня или "sure" — все уверенные. Исправленную сама находку команда
     возвращает (_undo), остальные — исправляет (_fix). Находка, чьих новостей в теме уже нет (убрали руками,
     ушли склейкой), — мимо; часть новостей ушла — выносим оставшиеся. Вынесенное склейка обратно не вернёт
     (state["apart"]). Возвращает итог для ответа в Telegram."""
@@ -950,7 +950,7 @@ def apply_fix(state: dict, day: str, which, now: str, vectors: dict | None = Non
 
 def report(result: dict) -> list[dict]:
     """Сообщения в Telegram: только недельная сводка, для сведения. До 22.12 отчёт с кнопками шёл после каждой проверки;
-    теперь проверка исправляет сама то, в чём уверена, а остальное отбрасывает. Что исправлено, видно в логе сборки и в state["audit_found"]; кнопки прежних отчётов работают (apply_fix)."""
+    теперь проверка исправляет сама то, в чём уверена, а остальное отбрасывает. Что исправлено, видно в логе сборки и в state["audit_found"]; вернуть или исправить находку — командой fix (apply_fix)."""
     return [{"text": m} for m in _split(_week_text(result["week"], result["advice"]))] if result.get("week") else []
 
 

@@ -55,7 +55,6 @@ from vestomat.themes.state import (
     save_state,
 )
 
-ORIG_FILE = ROOT / "stories-orig.json"  # оригинальные заголовки старых новостей, разовый перенос
 # новость без перевода ждёт одну сборку (перевод мог опоздать), потом идёт по оригинальному заголовку
 WAIT_TRANSLATION = timedelta(minutes=20)
 # константы stories.py, которые не меняют раскладку, — не в отпечатке: их правка не раскладывает всё заново
@@ -314,17 +313,14 @@ def run(archive: dict) -> None:
     if rebuilt:  # во сколько обошлась раскладка заново — отдельно: в обычный день её нет
         today = state["spent"].setdefault(day, {"calls": 0, "in": 0, "out": 0, "usd": 0.0})
         today["rebuild"] = round(today.get("rebuild", 0) + today["usd"] - usd, 6)
-    # оригиналы новостей старше архива, разложенных до 18.11, — из снимков архива (tools/snapshot.py), один раз: файл
-    # можно удалить, когда сборка их перенесла (у всех новостей в состоянии есть orig)
-    backfill = json.loads(ORIG_FILE.read_text("utf-8")) if ORIG_FILE.exists() else {}
     # время публикации из RSS — для порядка новостей в сюжете. Позже, чем мы её увидели, — неверный часовой пояс у
     # издания (RTS и др.): тогда время, когда увидели
     for u, it in state["items"].items():
         if "published" not in it and u in archive:
             it["published"] = min(archive[u].get("date") or it["seen"], it["seen"])
         # оригинальный заголовок — для /sr/plot/: в it["title"] — перевод, а архив помнит новость только ARCHIVE_DAYS
-        if "orig" not in it and (archive.get(u, {}).get("title") or u in backfill):
-            it["orig"] = archive.get(u, {}).get("title") or backfill[u]
+        if "orig" not in it and (title := archive.get(u, {}).get("title")):
+            it["orig"] = title
         # перевод могли исправить (glossary.json), а новость уже разложена: на страницах тем — нынешний, как в ленте
         if ru := ((archive.get(u) or {}).get("ru") or {}).get("title"):
             it["title"] = ru

@@ -1,5 +1,5 @@
 // Бот в Telegram (/telegram): кому и чем отвечать на сообщения и кнопки, подключение webhook.
-import { addStoryCommands, GLOSSARY_HELP, storyButton, storyCommand } from "./commands.js";
+import { addStoryCommands, GLOSSARY_HELP, storyCommand } from "./commands.js";
 import { json, sha1, telegram } from "./common.js";
 import { editGlossary } from "./github.js";
 import { liveButton, liveReason } from "./live.js";
@@ -34,7 +34,7 @@ export async function telegramUpdate(request, env) {
   const update = await request.json();
   if (update.callback_query) {
     if (String(update.callback_query.data || "").startsWith("live:")) await liveButton(env, update.callback_query);
-    else await storyButton(env, update.callback_query);
+    else await telegram(env, "answerCallbackQuery", { callback_query_id: update.callback_query.id, text: "Эта кнопка больше не работает" });  // отчёты до 22.12
     return json({ ok: true });
   }
   const message = update.message;
