@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-WRANGLER = ["npx", "--yes", "wrangler@4.150.0"]
+WRANGLER = ["npx", "--yes", "wrangler@4.177.0"]
 KINDS = {"new": "новые", "retry": "повтор", "review": "жалобы"}
 MONTHS = "январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь".split()
 DAYS_SHOWN = 31
