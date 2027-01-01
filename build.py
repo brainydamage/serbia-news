@@ -371,7 +371,10 @@ def parse_trends(data: bytes) -> list[dict]:
 
 
 def parse_wp_json(data: bytes) -> list[dict]:
-    """Сайт на WordPress с выключенной RSS (BIRN Srbija): те же записи отдаёт его API /wp-json/wp/v2/posts."""
+    """Сайт на WordPress без доступной RSS: те же записи отдаёт его API /wp-json/wp/v2/posts.
+
+    У BIRN Srbija RSS выключена; у KRIK и CINS с 31.12.2026 на /feed/ с адресов GitHub отвечает проверка «вы человек?».
+    Рубрик тут нет, поэтому викторины CINS убирает сам запрос: рубрика 2178 и метка 2180 («Kviz»)."""
     items = []
     for post in json.loads(data):
         title = clean_text(post.get("title", {}).get("rendered", ""))
