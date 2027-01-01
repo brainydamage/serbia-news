@@ -27,7 +27,8 @@ def site(tmp_path_factory):
         shutil.copy(path, copy)
     for name in ("static", "fonts", "tests", "vestomat"):
         shutil.copytree(ROOT / name, copy / name, ignore=shutil.ignore_patterns("__pycache__"))
-    (copy / "stories-commands.json").write_text('{"commands": []}')
+    (copy / "commands").mkdir()
+    (copy / "commands/stories-commands.json").write_text('{"commands": []}')
     for name in ("t", "dni"):
         (copy / "arhiv" / name).mkdir(parents=True)
     build(copy, "2026-12-30 10:00:00", "all")
@@ -117,7 +118,7 @@ def test_new_rules_wait_for_permission(site):
 
 
 def test_crash_in_themes_keeps_site_and_state(site):
-    (site / "stories-commands.json").write_text('{"commands": [{"id": 1, "do": "rename", "story": "s0"}]}')
+    (site / "commands/stories-commands.json").write_text('{"commands": [{"id": 1, "do": "rename", "story": "s0"}]}')
     state = (site / "cache/stories.json").read_bytes()
     log = build(site, "2026-12-30 16:30:00", "crash", clean=False, STORIES_REBUILD="true")
     assert "Сюжеты: ошибка, состояние не сохранено — RuntimeError: модель не отвечает" in log

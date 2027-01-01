@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { setup, BUILD } from "./setup.js";
 
 const DAY = "2026-12-30";
-const files = () => ({ "stories-commands.json": '{"commands": [{"id": 7, "do": "unmerge", "story": "s1"}]}' });
-const added = s => JSON.parse(s.files["stories-commands.json"]).commands.slice(1).map(({ t, message, ...c }) => c);
+const files = () => ({ "commands:stories-commands.json": '{"commands": [{"id": 7, "do": "unmerge", "story": "s1"}]}' });
+const added = s => JSON.parse(s.files["commands:stories-commands.json"]).commands.slice(1).map(({ t, message, ...c }) => c);
 
 test("отчёт с кнопками: отметить, снять, применить одним коммитом", async () => {
   const s = setup(files());
@@ -63,4 +63,19 @@ test("файл изменился во время записи — пробуе�
   await s.say("/unmerge s3");
   assert.match(s.sent.at(-1)[1].text, /нет секрета GITHUB_TOKEN/);
   assert.equal(s.commits.length, 2);
+});
+
+test("сборка не запустилась — команда записана, и бот это говорит", async () => {
+  const s = setup(files());
+  s.github.noBuilds = true;
+  await s.say("/unmerge s3");
+  assert.equal(s.commits.length, 1);
+  assert.match(s.sent.at(-1)[1].text, /применится в ближайшей плановой/);
+});
+
+test("файла команд нет — ошибка, а не счёт с единицы", async () => {
+  const s = setup();
+  await s.say("/unmerge s3");
+  assert.equal(s.commits.length, 0);
+  assert.match(s.sent.at(-1)[1].text, /^Не получилось: GitHub не отдал/);
 });

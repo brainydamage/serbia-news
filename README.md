@@ -58,14 +58,17 @@ or if one of them fails, the site is still built.
 | &emsp;`budget.py` | daily spending limits, in total and per step |
 | &emsp;`backup.py` | the build's state (themes, translations) lives in the Actions cache; a daily copy is kept for 14 days and restored if the cache is lost |
 | &emsp;`news_hook.py` | optional: posts each build's new items as JSON to an outside address |
-| `tools/` | scripts run by hand, not part of the build: images and maps (`icons`, `og`, `regions`), spending (`costs`), translation checks (`audit_names`, `audit_terms`), measuring how well themes are grouped (`snapshot`, `stories_*`) |
+| `tools/` | scripts run by hand, not part of the build: images and maps (`icons`, `og`, `regions`), spending (`costs`), theme corrections without the bot (`command`), translation checks (`audit_names`, `audit_terms`), measuring how well themes are grouped (`snapshot`, `stories_*`) |
 | `worker/` | Cloudflare Worker: reports, descriptions on demand, Telegram posting and bot, feed watchdog, cost stats |
 | `tests/` | tests of the build; the worker has its own in `worker/test/` |
 | `sources.json`, `regions.json` | sections and feeds; mini-maps for the regional cards |
-| `glossary.json`, `stories-commands.json` | names for translation and the editor's corrections to themes; the bot writes to both |
+| `glossary.json` | names for translation; edited by hand or through the bot |
 | `static/`, `fonts/` | icons, service worker, 404 page; the font for preview images |
 | `.github/workflows/build.yml` | build and publish |
 | `.github/workflows/worker.yml` | test and deploy the worker |
+
+Two branches hold data rather than code: `arhiv` has past themes, `commands` has the editor's corrections to themes,
+written by the bot. The build checks out both.
 
 Run a tool from the repository root: `.venv/bin/python -m tools.icons`.
 

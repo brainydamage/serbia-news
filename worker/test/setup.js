@@ -20,9 +20,10 @@ export async function secretOf(token) {
 }
 
 // KV, Telegram, GitHub и data.json — в памяти; любой другой адрес — ошибка.
-// refuse — методы, которые Telegram сейчас не принимает; github.conflicts — сколько раз подряд ответить «файл изменился»
+// refuse — методы, которые Telegram сейчас не принимает; github.conflicts — сколько раз подряд ответить «файл изменился»,
+// github.builds — запуски сборки, github.noBuilds — отказывать в них. Файлы ветки commands — с её именем: «commands:файл»
 export function setup(files = {}) {
-  const kv = {}, meta = {}, sent = [], commits = [], waiting = [], refuse = new Set(), github = { conflicts: 0 };
+  const kv = {}, meta = {}, sent = [], commits = [], waiting = [], refuse = new Set(), github = { conflicts: 0, builds: [], noBuilds: false };
   const site = { data: { sources: [{ name: "A", items: [ITEM] }] }, themes: { stories: [] } };
   const env = {
     TELEGRAM_TOKEN: "t", TELEGRAM_CHAT_ID: CHAT, REPORTS_TOKEN: "build", STATS_KEY: "stats", GITHUB_TOKEN: "g", ANTHROPIC_API_KEY: "a",
@@ -47,7 +48,14 @@ export function setup(files = {}) {
       return Response.json({ ok: true, result: { message_id: 100 + sent.length } });
     }
     if (url.startsWith("https://api.github.com/")) {
-      const path = url.split("/contents/")[1].split("?")[0];
+      if (url.endsWith("/dispatches")) {
+        if (github.noBuilds) return Response.json({}, { status: 403 });
+        github.builds.push(JSON.parse(options.body));
+        return new Response(null, { status: 204 });
+      }
+      const branch = options.method === "PUT" ? JSON.parse(options.body).branch : new URL(url).searchParams.get("ref");
+      const path = (branch === "main" ? "" : `${branch}:`) + url.split("/contents/")[1].split("?")[0];
+      if (!(path in files)) return Response.json({}, { status: 404 });
       if (options.method !== "PUT") return Response.json({ sha: "s", content: Buffer.from(files[path]).toString("base64") });
       if (github.conflicts-- > 0) return Response.json({}, { status: 409 });
       const { content, message } = JSON.parse(options.body);

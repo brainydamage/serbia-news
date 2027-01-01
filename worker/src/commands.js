@@ -1,8 +1,9 @@
-// Команды темам: разбор, кнопки под отчётом проверки, запись в stories-commands.json, ответы сборки (/stories).
+// Команды темам: разбор, кнопки под отчётом проверки, запись в ветку commands, ответы сборки (/stories).
 import { belgrade, json, KEEP_SECONDS, telegram } from "./common.js";
 import { fromBase64, githubHeaders, REPO, toBase64 } from "./github.js";
 
-const COMMANDS_PATH = "stories-commands.json";
+// команды — не код: они лежат в своей ветке, чтобы не засорять историю main (до 01.01.2027 — коммитами в main)
+const COMMANDS_BRANCH = "commands", COMMANDS_PATH = "stories-commands.json";
 const COMMANDS_KEEP = 200;  // последних команд в файле: сборка помнит, до какой дошла
 export const GLOSSARY_HELP = [
   "Чтобы добавить название в глоссарий, напиши строку «как в оригинале = как по-русски», можно несколько строк:",
@@ -54,7 +55,7 @@ export function storyCommand(line) {
 
 // кнопки под отчётом проверки сюжетов. Находка («fix:2026-11-14:7») — не команда, а отметка: нажатие ставит или снимает
 // TICK перед текстом кнопки. «fixgo:2026-11-14» — «Применить отмеченные»: все отмеченные находки дня со всех сообщений
-// отчёта — одним коммитом в stories-commands.json, то есть одной сборкой; их кнопки снимаем. До 08.12 каждая кнопка
+// отчёта — одним коммитом в ветку commands, то есть одной сборкой; их кнопки снимаем. До 08.12 каждая кнопка
 // сразу коммитила свою команду: десять нажатий — десять коммитов и сборок (лишние GitHub отменял в очереди).
 // «fix:день:sure» (все уверенные) — сразу, как раньше. Отметки живут в самих кнопках сообщений, копия клавиатур дня —
 // в KV «fix:день»: так «Применить» видит отметки и в других сообщениях отчёта
@@ -112,7 +113,9 @@ export async function storyButton(env, query) {
   }
 }
 
-// stories-commands.json — по команде на строку; id растёт, сборка применяет те, что новее последней применённой
+// stories-commands.json в ветке commands — по команде на строку; id растёт, сборка применяет те, что новее последней
+// применённой. Поэтому файла нет — ошибка, а не пустой список: с новым счётом id команды молча не применились бы.
+// Без бота в ту же ветку пишет tools/command.py
 export async function addStoryCommands(env, commands, messageId) {
   const bad = commands.filter(c => c.do === "bad");
   if (bad.length) return GLOSSARY_HELP;
@@ -120,10 +123,10 @@ export async function addStoryCommands(env, commands, messageId) {
   const api = `${env.GITHUB_API || "https://api.github.com"}/repos/${REPO}/contents/${COMMANDS_PATH}`;
   const headers = githubHeaders(env);
   for (let attempt = 0; attempt < 2; attempt++) {
-    const file = await fetch(`${api}?ref=main`, { headers });
-    if (!file.ok && file.status !== 404) throw new Error(`GitHub не отдал ${COMMANDS_PATH}: ${file.status}`);
-    const { content, sha } = file.ok ? await file.json() : {};
-    const list = content ? JSON.parse(fromBase64(content)).commands : [];
+    const file = await fetch(`${api}?ref=${COMMANDS_BRANCH}`, { headers });
+    if (!file.ok) throw new Error(`GitHub не отдал ${COMMANDS_PATH}: ${file.status}`);
+    const { content, sha } = await file.json();
+    const list = JSON.parse(fromBase64(content)).commands;
     let id = Math.max(0, ...list.map(c => c.id));
     const t = belgrade(Date.now());
     for (const c of commands) list.push({ id: ++id, t, message: messageId, ...c });
@@ -136,13 +139,29 @@ export async function addStoryCommands(env, commands, messageId) {
       : `unmerge ${c.story}`);
     const saved = await fetch(api, {
       method: "PUT", headers,
-      body: JSON.stringify({ message: `Stories from Telegram: ${label.join(", ")}`.slice(0, 200), content: toBase64(text), sha, branch: "main" }),
+      body: JSON.stringify({ message: `Stories from Telegram: ${label.join(", ")}`.slice(0, 200), content: toBase64(text), sha, branch: COMMANDS_BRANCH }),
     });
     if (saved.status === 409) continue;
     if (!saved.ok) throw new Error(`GitHub не сохранил ${COMMANDS_PATH}: ${saved.status}`);
-    return [...label, "", "Применится в сборке минуты через 3 — отвечу сюда, что вышло."].join("\n");
+    const when = await startBuild(env) ? "Применится в сборке минуты через 3" : "Запустить сборку сразу не вышло: применится в ближайшей плановой, минут за 15–20";
+    return [...label, "", `${when} — отвечу сюда, что вышло.`].join("\n");
   }
   throw new Error(`${COMMANDS_PATH} всё время меняется, попробуй ещё раз`);
+}
+
+// коммит в ветку commands сборку не запускает (build.yml ждёт только main), поэтому просим сами. Не вышло — команда уже
+// записана, её применит плановая сборка
+async function startBuild(env) {
+  try {
+    const started = await fetch(`${env.GITHUB_API || "https://api.github.com"}/repos/${REPO}/dispatches`, {
+      method: "POST", headers: githubHeaders(env), body: JSON.stringify({ event_type: "commands" }),
+    });
+    if (!started.ok) console.log(`dispatch: ${started.status}`);
+    return started.ok;
+  } catch (error) {
+    console.log(`dispatch: ${error.message}`);
+    return false;
+  }
 }
 
 export async function storyResults(request, env) {

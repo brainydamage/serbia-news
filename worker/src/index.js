@@ -32,11 +32,11 @@
 // POST /telegram — webhook бота: строки «Air Serbia = Air Serbia» или «удалить Air Serbia» из нашего чата
 //   worker коммитит в glossary.json на GitHub (секрет GITHUB_TOKEN), а коммит запускает сборку.
 //   Команды сюжетам (номера — на служебной странице vestomat.rs/plot/) — «/move 1234 s471», «/split s191», «/unmerge s102», «/merge s1 s2» —
-//   так же дописывает в stories-commands.json; сборка их применяет (themes/commands.py).
+//   дописывает в stories-commands.json в ветке commands и запускает сборку; она их применяет (vestomat/themes/commands.py).
 // POST /stories {results: [{message, text, buttons}]} — от сборки: чем кончились команды сюжетам, ответом на сообщение
 //   с командой; отчёт проверки сюжетов — с кнопками (buttons — ряды {text, data}). Нажатая кнопка «fix:день:находка»
 //   отмечается галочкой, а «Применить отмеченные» («fixgo:день») пишет все отмеченные находки дня одним коммитом —
-//   командами {do: "fix"} в stories-commands.json, как набранные. Кнопки отчёта за день лежат в KV ("fix:день").
+//   командами {do: "fix"} в ветку commands, как набранные. Кнопки отчёта за день лежат в KV ("fix:день").
 //   Webhook worker подключает сам при первой сборке после выкатки (см. ensureWebhook).
 // POST /texts {id, system, system_sr, items: {url: {ru, sr, text}}} — от сборки (essences.py): вопросы модели для «сути одной фразой» — текст
 //   статьи с правилами и глоссарием, пачка одной сборки в ключе KV "tx:id" (одна запись на сборку: у KV на бесплатном

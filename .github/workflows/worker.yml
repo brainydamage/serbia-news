@@ -2,7 +2,7 @@ name: Deploy worker
 
 # Worker (worker/) выкладывается сам, когда меняется его код. Сайт собирает build.yml — независимо и с разницей
 # в минуты: если меняется их общий формат, worker должен понимать и старый, и новый.
-# Коммиты бота (glossary.json, stories-commands.json) этот workflow не запускают.
+# Коммиты бота (glossary.json) этот workflow не запускают.
 # Нужны секреты CLOUDFLARE_API_TOKEN (право одно: Workers Scripts — Edit) и CLOUDFLARE_ACCOUNT_ID.
 # Секреты самого worker лежат в Cloudflare, выкладка их не меняет. Откатить: npx wrangler rollback в папке worker/
 on:

@@ -37,6 +37,9 @@ on:
         default: ""
   push:
     branches: [main]
+  # команда темам: бот (worker/) или tools/command.py записал её в ветку commands и просит сборку
+  repository_dispatch:
+    types: [commands]
 
 permissions:
   actions: read
@@ -66,6 +69,12 @@ jobs:
         with:
           ref: arhiv
           path: arhiv
+
+      # команды темам (themes/commands.py)
+      - uses: actions/checkout@v7
+        with:
+          ref: commands
+          path: commands
 
       - uses: actions/setup-python@v7
         with:

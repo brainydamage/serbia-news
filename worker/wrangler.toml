@@ -5,7 +5,8 @@
 # DAILY_CHAT_ID — канал сводки за день (@vestomat_daily); без него сводка приходит черновиком в чат жалоб.
 # LIVE_CHAT_ID — канал срочного (@vestomat_live); без него срочное приходит черновиком в чат жалоб.
 # STATS_KEY — ключ страницы расходов /costs (в её адресе после #).
-# GITHUB_TOKEN — fine-grained токен GitHub (только serbia-news, Contents: Read and write): им бот коммитит glossary.json.
+# GITHUB_TOKEN — fine-grained токен GitHub (только serbia-news, Contents: Read and write): им бот коммитит glossary.json
+# и команды темам (ветка commands) и запускает сборку.
 # ANTHROPIC_API_KEY — ключ API Anthropic: суть одной фразой (POST /essence, Haiku).
 # GITHUB_API, TELEGRAM_API, ANTHROPIC_API — только для локальной проверки с заглушками, в бою не задаются.
 name = "vestomat-reports"

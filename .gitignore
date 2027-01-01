@@ -18,5 +18,8 @@ worker/node_modules/
 # архив тем — ветка arhiv, в сборке её checkout (build.yml)
 arhiv/
 
+# команды темам — ветка commands, тоже checkout
+/commands/
+
 # аватары Telegram-каналов — исходники, на сайте не нужны
 /vestomat-*avatar*.png

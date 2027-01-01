@@ -4,8 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setup, secretOf, BUILD, ITEM } from "./setup.js";
 
-const commandsOf = files => JSON.parse(files["stories-commands.json"]).commands;
-const withCommands = () => ({ "stories-commands.json": '{"commands": [{"id": 7, "do": "unmerge", "story": "s1"}]}' });
+const commandsOf = files => JSON.parse(files["commands:stories-commands.json"]).commands;
+const withCommands = () => ({ "commands:stories-commands.json": '{"commands": [{"id": 7, "do": "unmerge", "story": "s1"}]}' });
 
 test("служебные адреса без пароля закрыты", async () => {
   const { call, env, sent } = setup();
@@ -30,8 +30,8 @@ test("запросы не от Telegram и чужие чаты — без отв
   assert.deepEqual([sent, commits], [[], []]);
 });
 
-test("команды тем пишутся в stories-commands.json", async () => {
-  const { say, files, commits, sent } = setup(withCommands());
+test("команды тем пишутся в ветку commands и запускают сборку", async () => {
+  const { say, files, commits, sent, github } = setup(withCommands());
   await say("/move №1234 1240 https://vestomat.rs/ru/plot/pozhar-v-belgrade/\n/merge s12 s13\n/rename s14 Встречи Чупича с послами");
   assert.deepEqual(commandsOf(files).slice(1).map(({ t, message, ...c }) => c), [
     { id: 8, do: "move", news: [1234, 1240], to: "pozhar-v-belgrade" },
@@ -39,6 +39,7 @@ test("команды тем пишутся в stories-commands.json", async () =
     { id: 10, do: "rename", story: "s14", name: "Встречи Чупича с послами" },
   ]);
   assert.equal(commits.length, 1);  // один коммит — одна сборка
+  assert.deepEqual(github.builds, [{ event_type: "commands" }]);
   assert.equal(sent.length, 1);
 });
 
@@ -53,11 +54,12 @@ test("неверная команда — подсказка, файл не тр
 });
 
 test("глоссарий: добавить, исправить, удалить, не потеряв пояснений", async () => {
-  const { say, files, commits } = setup({ "glossary.json": '{"names": [{"sr": "NIS", "ru": "НИС", "note": "нефть"}, {"sr": "Lazić", "ru": "Лазич"}]}' });
+  const { say, files, commits, github } = setup({ "glossary.json": '{"names": [{"sr": "NIS", "ru": "НИС", "note": "нефть"}, {"sr": "Lazić", "ru": "Лазич"}]}' });
   await say("nis = NIS\nAir Serbia → Air Serbia\nудалить Lazić");
   assert.deepEqual(JSON.parse(files["glossary.json"]).names, [{ sr: "NIS", ru: "NIS", note: "нефть" }, { sr: "Air Serbia", ru: "Air Serbia" }]);
   await say("Air Serbia = Air Serbia");
   assert.equal(commits.length, 1);  // уже есть — без коммита и лишней сборки
+  assert.equal(github.builds.length, 0);  // глоссарий — в main, его сборку запускает сам коммит
 });
 
 test("жалоба на перевод: в Telegram, в список сборки и из него", async () => {

@@ -1,4 +1,4 @@
-"""Команды редактора из stories-commands.json (их пишет Telegram-бот, worker/): правка раскладки без модели."""
+"""Команды редактора из ветки commands (их пишет Telegram-бот, worker/, или tools/command.py): правка раскладки без модели."""
 import json
 import re
 import sys
@@ -6,7 +6,7 @@ import sys
 from vestomat import stories, stories_audit
 from vestomat.themes.state import ARHIV_DIR, ROOT, is_big
 
-COMMANDS_FILE = ROOT / "stories-commands.json"
+COMMANDS_FILE = ROOT / "commands" / "stories-commands.json"  # в сборке commands/ — checkout ветки (build.yml)
 COMMANDS_SHOWN = 30  # последних команд с итогом — на странице
 
 
@@ -72,7 +72,7 @@ def _apply(state: dict, vectors: dict, now: str, c: dict, by_n: dict) -> str:
         c["parts"] = [theme_of(state, p, follow=False) for p in c["parts"]]
     if c["do"] == "move":  # news — номер или список: несколько новостей — вместе в один сюжет
         # новость — номер или адрес статьи: номеров на сайте не видно, а адрес есть у каждой (так команду можно
-        # написать в stories-commands.json и без бота)
+        # написать и без бота, tools/command.py)
         numbers = c["news"] if isinstance(c["news"], list) else [c["news"]]
         known = by_n | {u: u for u, it in state["items"].items() if it.get("story")}
         missing = [n for n in numbers if n not in known]

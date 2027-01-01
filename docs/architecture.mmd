@@ -16,11 +16,13 @@ config:
 %% npx -y @mermaid-js/mermaid-cli@11 -i docs/architecture.mmd -o docs/architecture.svg -b white
 flowchart LR
     cron["cron-job.org<br/>every 15 min"] -.-> build
-    push["push to main<br/>code, editor's fixes<br/>sent through the bot"] -.-> build
+    push["push to main<br/>code, glossary"] -.-> build
     media["News outlets<br/>feeds and articles"] --> build
     build["`**Build**
 GitHub Actions, Python<br/>+ Claude API`"]
     build <--> cache[("Actions cache<br/>translations, themes")]
+    worker --> commands[("commands branch<br/>editor's fixes<br/>sent through the bot")]
+    commands -.-> build
     build <--> archive[("arhiv branch<br/>past themes")]
     build --> pages["`**Site**
 GitHub Pages`"]
