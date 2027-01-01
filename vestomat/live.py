@@ -518,22 +518,17 @@ def esc(text: str) -> str:
 def links(state: dict, vectors: dict, urls: list[str], picks: list[dict]) -> list[str]:
     """2–3 новости для ссылок: что выбрала модель (по одной на издание), не хватает — самые типичные других сторон."""
     sides = by_side(state, vectors, urls)
-    out = []
+    out = {}  # издание → новость: модель может назвать одну новость дважды
     for p in picks:
         news = sides.get(p.get("side"), [])
         if isinstance(p.get("pick"), int) and 0 <= p["pick"] < len(news):
-            out.append(news[p["pick"]])
+            out.setdefault(state["items"][news[p["pick"]]]["source"], news[p["pick"]])
     for s in SIDES:
         if len(out) >= 2:
             break
-        if s in sides and not any(state["items"][u]["section"] == s for u in out):
-            out.append(sides[s][0])
-    seen, kept = set(), []
-    for u in out:
-        if state["items"][u]["source"] not in seen:
-            seen.add(state["items"][u]["source"])
-            kept.append(u)
-    return kept[:3]
+        if s in sides and not any(state["items"][u]["section"] == s for u in out.values()):
+            out.setdefault(state["items"][sides[s][0]]["source"], sides[s][0])
+    return list(out.values())[:3]
 
 
 def compose(state: dict, text: str, urls: list[str]) -> str:

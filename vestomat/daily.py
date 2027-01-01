@@ -460,7 +460,7 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
     if draft and key not in done and day in done:
         done[key] = json.loads(json.dumps(done[day]))
     today = done.setdefault(key, {})
-    if today.get("sent") and not forced:
+    if (today.get("sent") or today.get("skipped")) and not forced:
         return
     # ответ модели хранится: пост собирается из него заново при каждой отправке — правка оформления не стоит нового
     # запроса. Нет ответа (сводка до 26.11 — только текст) — спрашиваем
@@ -480,7 +480,14 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
         answer, usage = stories.ask_model(client, PROMPT, request_of(state, vectors, themes, before),
                                           SCHEMA, EFFORT, MODEL, PRICE)
         spend("сводка", usage)
+        picked_any = bool(answer.get("themes"))
         drop_repeats(themes, answer, before)
+        if picked_any and not answer["themes"]:  # всё, что модель выбрала, уже было вчера, — день без сводки
+            print("Сводка дня: нового со вчера нет, не публикуем", file=sys.stderr)
+            if not forced:  # не спрашивать модель каждую сборку до полуночи; завтра сравнивать с последней вышедшей
+                prev = done.get((date.fromisoformat(day) - timedelta(days=1)).isoformat(), {})
+                today.update({k: prev[k] for k in ("answer", "candidates", "themes") if k in prev}, skipped=now)
+            return
         resolve_picks(state, vectors, themes, answer)
         check_facts(state, vectors, themes, answer)
         today.update({"answer": answer, "candidates": [sid for sid, _ in themes], "since": since, "until": until,
