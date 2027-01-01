@@ -666,7 +666,7 @@ def reported_urls() -> set[str]:
 
 
 def report_results(reported: set[str], copies: dict, cache: dict, before: dict) -> None:
-    """Итоги по жалобам — Worker отметит ими сообщения в Telegram (статусы описаны в worker/src/index.js)."""
+    """Итоги по жалобам — Worker отметит ими сообщения в Telegram (статусы описаны в worker/src/reports.js)."""
     key_of = {item["url"]: key for key, items in copies.items() for item in items}
     results = []
     for url in reported:

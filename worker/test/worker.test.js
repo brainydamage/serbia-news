@@ -1,4 +1,5 @@
-// worker/src/index.js: кому отвечает, что пишет в Telegram, KV и репозиторий. Запуск: npm test в папке worker/ (npm install не нужен)
+// доступ, команды и глоссарий, жалобы, суть, расходы; остальное — в соседних файлах.
+// Запуск: npm test в папке worker/ (npm install не нужен)
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setup, secretOf, BUILD, ITEM } from "./setup.js";
