@@ -1,11 +1,10 @@
 """Темы (сюжеты) в живой сборке: build.py зовёт safe_run, новости архива раскладываются по сюжетам (stories.py).
 
 Что получается: страницы тем для читателей — site/sr/plot/ и site/ru/plot/, site/themes.json — вид «Темы» на главной,
-архив ушедших тем (папка arhiv/, ветка arhiv) и служебная страница site/plot/ (vestomat.rs/plot/, не индексируется) —
-как разложились новости и сколько это стоило. Отсюда же зовутся сводка дня (daily.py) и срочное (live.py).
+архив ушедших тем (папка arhiv/, ветка arhiv). Отсюда же зовутся сводка дня (daily.py) и срочное (live.py).
 
 Состояние — cache/stories.json, векторы новостей живых сюжетов — cache/story-vectors.npz; оба в кэше GitHub Actions
-вместе с архивом. Расход по дням копится в состоянии и виден на странице.
+вместе с архивом. Расход по дням копится в состоянии и виден в логе сборки.
 
 Страница — только новости с START, и вся она — по одним правилам: правила раскладки и склейки (константы stories.py)
 изменились — сборка выбрасывает раскладку и раскладывает заново все новости с START (последние stories.LIVE часов),
@@ -20,7 +19,7 @@ tools/command.py:
     /unmerge s102     — отменить склейку: части, которые принёс s102, снова сюжет s102
 
     .venv/bin/python -m vestomat.stories_live [архив.json]   — локально: сборка сюжетов на архиве (по умолчанию
-                                                      cache/archive.json) и страница site/plot/
+                                                      cache/archive.json) и страницы тем
 """
 import hashlib
 import json
@@ -41,7 +40,6 @@ from vestomat.themes.commands import apply_commands
 from vestomat.themes.names import name_slugs, name_spun, name_stories, sr_headlines, sr_paged
 from vestomat.themes.episodes import name_episodes
 from vestomat.themes.archive import archive_gone, freeze_days, remember_paged
-from vestomat.themes.admin_page import write_page
 from vestomat.themes.pages import write_sr_page
 
 ORIG_FILE = ROOT / "stories-orig.json"  # оригинальные заголовки старых новостей, разовый перенос
@@ -142,16 +140,13 @@ def apply_merge(state: dict, now: str, sent: dict, answers: dict) -> int:
     return stories.merge_apply(state, now, todo, same, asked)
 
 
-def apply_lines(state: dict, now: str, sent: dict, answers: dict) -> tuple[int, int]:
-    """Ответы проверки больших сюжетов на отдельные события: (проверено, выделено событий)."""
-    found = 0
+def apply_lines(state: dict, now: str, sent: dict, answers: dict) -> None:
+    """Ответы проверки больших сюжетов на отдельные события."""
     for k, answer in answers.items():
         sid = sent["sids"][k]
         if sid in state["stories"]:  # мог уйти склейкой, пока ждали ответа
             lines = stories.lines_apply(state, now, sid, answer, sent["sizes"][k])
             name_spun(state, [(line["to"], line["name"]) for line in lines])
-            found += len(lines)
-    return len(answers), found
 
 
 def fingerprint() -> str:
@@ -162,9 +157,9 @@ def fingerprint() -> str:
     return hashlib.sha1(json.dumps(rules, ensure_ascii=False).encode()).hexdigest()[:10]
 
 
-def run(archive: dict, sections: dict) -> None:
+def run(archive: dict) -> None:
     """Одна сборка: ответы пакетов, пришедшие с прошлой сборки, — в раскладку; новые новости архива — в сюжеты,
-    раз в MERGE_EVERY склейка, деление больших сюжетов топа, вечером проверка дня, потом страница. sections — {id: название}."""
+    раз в MERGE_EVERY склейка, деление больших сюжетов топа, вечером проверка дня, потом страница."""
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     state, vectors = load_state()
     client = make_client()
@@ -226,13 +221,12 @@ def run(archive: dict, sections: dict) -> None:
                                        "дня. Без разрешения не начинаю: новые новости идут в темы как обычно. Разрешить — запуск build "
                                        "в GitHub Actions с галочкой «Раскладка заново».")
     ask = ask_with_spending(client, spend)
-    usd, merges = state.get("spent", {}).get(day, {}).get("usd", 0), len(state.get("merges", []))
+    usd = state.get("spent", {}).get(day, {}).get("usd", 0)
     # ответы пакетов прошлых сборок — до новых новостей: склейки и выделения применяем к раскладке, которую видела модель
     arrived = collect(client, state, now, spend)
-    checked = found = 0
     merged = apply_merge(state, now, *arrived["merge"][:2]) if "merge" in arrived else 0
     if "lines" in arrived:
-        checked, found = apply_lines(state, now, *arrived["lines"][:2])
+        apply_lines(state, now, *arrived["lines"][:2])
     if "recheck" in arrived:
         apply_recheck(state, now, *arrived["recheck"][:2])
     # по сборкам, в которых новости впервые появились (seen), как в прогонах на снимках: при старте с нуля так
@@ -280,15 +274,13 @@ def run(archive: dict, sections: dict) -> None:
     if rebuilt:
         lines = stories.find_lines(state, now, ask, top)
         name_spun(state, lines["spun"])
-        checked, found = checked + lines["checked"], found + lines["found"]
     elif stories.LINES_ON and "lines" not in state.get("batches", {}):
         sids = stories.lines_todo(state, top)
         calls = [(stories.LINES_PROMPT, stories.lines_request(state, sid), stories.LINES_SCHEMA, stories.LINES_EFFORT,
                   stories.MERGE_MODEL, None) for sid in sids]
         sent = {"sids": sids, "sizes": [len(state["stories"][sid]["urls"]) for sid in sids]}
         if got := send(client, state, "lines", calls, sent, now, ask):
-            c, f = apply_lines(state, now, sent, got[0])
-            checked, found = checked + c, found + f
+            apply_lines(state, now, sent, got[0])
     # проверка топа — раз в день (stories_audit.AUDIT_HOURS), пакетом; отчёт — в сборке, в которую придут ответы.
     # Ошибка проверки не роняет сборку: не пришли ответы — отправим заново в следующей
     audit, audit_day = None, ""
@@ -323,11 +315,6 @@ def run(archive: dict, sections: dict) -> None:
         # перевод могли исправить (glossary.json), а новость уже разложена: на страницах тем — нынешний, как в ленте
         if ru := ((archive.get(u) or {}).get("ru") or {}).get("title"):
             it["title"] = ru
-    # что сделала эта сборка — сводкой наверху страницы
-    state["last"] = {"t": now, "rebuilt": rebuilt, "news": [u for u, _ in items], "commands": [c["result"] for c in done],
-                     "merges": [[m["keep"], m["gone"]] for m in state.get("merges", [])[merges:]],
-                     "lines": [checked, found],
-                     "usd": round(state.get("spent", {}).get(day, {}).get("usd", 0) - usd, 4)}
     try:  # до forget_old: ей нужны новости уходящих тем
         frozen, moved = archive_gone(state, vectors, ask, now)
         if frozen or moved:
@@ -379,28 +366,25 @@ def run(archive: dict, sections: dict) -> None:
     print(f"Сюжеты: решено {decided}, склеено {merged}, сюжетов {len(state['stories'])}, "
           f"за сегодня ≈ ${today.get('usd', 0):.3f} (входа из кэша {today.get('read', 0) * 100 // max(today.get('in', 0), 1)}%"
           f"{'; ' + by_steps(today) if today.get('steps') else ''})", file=sys.stderr)
-    write_page(state, vectors, sections)
     write_sr_page(state, vectors, archive)
 
 
-def safe_run(archive: dict, sections: dict) -> None:
-    """Для build.py: ошибка в сюжетах не роняет сборку — пишем в лог, а на странице — прошлое состояние и ошибку."""
+def safe_run(archive: dict) -> None:
+    """Для build.py: ошибка в сюжетах не роняет сборку — пишем в лог, а страницы — по прошлому состоянию."""
     if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
         print("Сюжеты пропущены: не задан ANTHROPIC_API_KEY", file=sys.stderr)
         return
     try:
-        run(archive, sections)
+        run(archive)
     except Exception as exc:  # noqa: BLE001 — сайт важнее сюжетов
         traceback.print_exc()
         print(f"Сюжеты: ошибка, состояние не сохранено — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
         try:
-            write_page(*load_state(), sections, f"{type(exc).__name__}: {exc}"[:300])
             write_sr_page(*load_state(), archive)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
 
 
 if __name__ == "__main__":
-    config = json.loads((ROOT / "sources.json").read_text("utf-8"))
     archive_file = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "cache" / "archive.json"
-    safe_run(json.loads(archive_file.read_text("utf-8")), {s["id"]: s["title_ru"] for s in config["sections"]})
+    safe_run(json.loads(archive_file.read_text("utf-8")))

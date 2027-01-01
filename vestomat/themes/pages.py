@@ -160,7 +160,7 @@ SR_SCRIPT = script("theme.js")
 HEADER_SCRIPT = script("header.js")
 
 # тексты страниц тем на двух языках: /sr/plot/ — сербский (заголовки новостей оригинальные), /ru/plot/ — русский
-# (заголовок сюжета — тот же, что на /plot/, новости — в переводе, как на /ru/)
+# (заголовок сюжета — headline_of, новости — в переводе, как на /ru/)
 READER = {
     "sr": {
         "dir": SR_PAGE_DIR, "html_lang": "sr-Latn", "home": "/", "news": SR_NEWS, "outlets": SR_OUTLETS,
@@ -216,7 +216,7 @@ THEMES_FILE = ROOT / "site" / "themes.json"
 
 
 def write_sr_page(state: dict, vectors: dict, archive: dict) -> None:
-    """Темы для читателя: /sr/plot/ и /ru/plot/ (те же сюжеты, порядок и новости, что на /plot/, без служебного) и
+    """Темы для читателя: /sr/plot/ и /ru/plot/ и
     site/themes.json — для вида «Teme / Темы» на главной. Ошибка здесь не роняет сюжеты."""
     try:
         _write_reader(state, vectors, archive)
@@ -228,7 +228,7 @@ def write_sr_page(state: dict, vectors: dict, archive: dict) -> None:
 def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
     """Оформление — как у главной (template.html): Nunito, те же цвета и строки новостей «время · издание заголовок».
     Главная /sr/plot/: сюжет — номер, заголовок, какие стороны писали, SR_FIRST свежих новостей и ссылка на страницу
-    сюжета sX/: там все новости — по времени (по дням) или по сторонам (разделам). Состав и порядок — как на /plot/."""
+    сюжета sX/: там все новости — по времени (по дням) или по сторонам (разделам)."""
     e = html.escape
     config = json.loads(SOURCES_FILE.read_text("utf-8"))
     now = state.get("built") or datetime.now(timezone.utc).isoformat(timespec="seconds")

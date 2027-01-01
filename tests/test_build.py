@@ -123,5 +123,5 @@ def test_crash_in_themes_keeps_site_and_state(site):
     log = build(site, "2026-12-30 16:30:00", "crash", clean=False, STORIES_REBUILD="true")
     assert "Сюжеты: ошибка, состояние не сохранено — RuntimeError: модель не отвечает" in log
     assert (site / "cache/stories.json").read_bytes() == state
-    assert "модель не отвечает" in (site / "site/plot/index.html").read_text("utf-8")
+    assert (site / "site/ru/plot/index.html").exists() and not (site / "site/plot").exists()
     assert len(data_of(site / "site/index.html")["sources"]) > 50

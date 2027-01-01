@@ -7,12 +7,12 @@ from vestomat import stories, stories_audit
 from vestomat.themes.state import ARHIV_DIR, ROOT, is_big
 
 COMMANDS_FILE = ROOT / "commands" / "stories-commands.json"  # в сборке commands/ — checkout ветки (build.yml)
-COMMANDS_SHOWN = 30  # последних команд с итогом — на странице
+COMMANDS_SHOWN = 30  # последних команд с итогом — в состоянии
 
 
 def apply_commands(state: dict, vectors: dict, now: str) -> list[dict]:
     """Новые команды из stories-commands.json (id больше state["commands_done"]): правка раскладки без модели.
-    Итог каждой — в result; последние COMMANDS_SHOWN — в state["commands"] для страницы. Возвращает применённые."""
+    Итог каждой — в result; последние COMMANDS_SHOWN — в state["commands"]. Возвращает применённые."""
     try:
         commands = json.loads(COMMANDS_FILE.read_text("utf-8"))["commands"]
     except (OSError, ValueError, KeyError):

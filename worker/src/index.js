@@ -31,7 +31,7 @@
 //   (editMessageText: неверное зачёркнуто, ниже уточнение) и отвечаем на него поправкой notice, её увидят все; quiet — без звука.
 // POST /telegram — webhook бота: строки «Air Serbia = Air Serbia» или «удалить Air Serbia» из нашего чата
 //   worker коммитит в glossary.json на GitHub (секрет GITHUB_TOKEN), а коммит запускает сборку.
-//   Команды сюжетам (номера — на служебной странице vestomat.rs/plot/) — «/move 1234 s471», «/split s191», «/unmerge s102», «/merge s1 s2» —
+//   Команды сюжетам (вместо номера темы — ссылка на неё; номеров новостей на сайте нет) — «/move 1234 s471», «/split s191», «/unmerge s102», «/merge s1 s2» —
 //   дописывает в stories-commands.json в ветке commands и запускает сборку; она их применяет (vestomat/themes/commands.py).
 // POST /stories {results: [{message, text, buttons}]} — от сборки: чем кончились команды сюжетам, ответом на сообщение
 //   с командой; отчёт проверки сюжетов — с кнопками (buttons — ряды {text, data}). Нажатая кнопка «fix:день:находка»

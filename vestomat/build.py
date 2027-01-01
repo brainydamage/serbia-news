@@ -1091,7 +1091,7 @@ def main() -> int:
     except ImportError as exc:
         print(f"Сюжеты пропущены: {exc}", file=sys.stderr)
     else:
-        stories_live.safe_run(archive, {s["id"]: s["title_ru"] for s in config["sections"]})
+        stories_live.safe_run(archive)
     from vestomat import budget
     budget.report()
     # новые новости — внешнему получателю, если он задан; после сюжетов, чтобы у каждой была тема

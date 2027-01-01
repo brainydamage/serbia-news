@@ -46,7 +46,7 @@ self.addEventListener("fetch", event => {
   } else if (isAsset(url)) {
     event.respondWith(asset(request, event));
   }
-  // остальное (version.json, /plot/, worker, статистика) — мимо, как без service worker
+  // остальное (version.json, worker, статистика) — мимо, как без service worker
 });
 
 async function store(path, response) {

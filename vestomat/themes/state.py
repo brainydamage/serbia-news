@@ -188,7 +188,7 @@ def typical(state: dict, vectors: dict, urls: list[str], fits) -> str | None:
 
 
 def page_stories(state: dict, now: str) -> tuple[list[str], dict[str, float], int]:
-    """Сюжеты страницы и их порядок — общие для /plot/ и /sr/plot/: видимые за PAGE_WINDOW, по горячести, SHOW_TOP
+    """Сюжеты страницы и их порядок — общие для /sr/plot/, /ru/plot/ и главной: видимые за PAGE_WINDOW, по горячести, SHOW_TOP
     первых. (сюжеты, горячесть, сколько видимых всего)."""
     cutoff = (datetime.fromisoformat(now) - PAGE_WINDOW).isoformat()
     shown = [sid for sid, s in state["stories"].items() if s["updated"] >= cutoff and stories.visible(state, sid)]
@@ -204,7 +204,7 @@ def headline_url(state: dict, vectors: dict, urls: list[str]) -> str:
 
 def headline_of(state: dict, vectors: dict, urls: list[str]) -> str:
     """Заголовок темы — её название (name_stories). Пока названия нет — «что произошло» (what, ровный пересказ без
-    кликбейта из перевода) новости headline_url, без what — её заголовок. urls — не вся тема (часть на /plot/) — тоже."""
+    кликбейта из перевода) новости headline_url, без what — её заголовок. urls — не вся тема (эпизод, событие) — тоже."""
     sid = state["items"][urls[0]]["story"]
     if len(urls) == len(state["stories"][sid]["urls"]) and (name := state.get("names", {}).get(sid)):
         return name
