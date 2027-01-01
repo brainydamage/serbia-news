@@ -691,7 +691,8 @@ REFRESH_LIMIT = 60  # новостей архива за сборку: оста�
 
 def refresh_archive(archive: dict) -> int:
     """Переводит заново новости архива, которых уже нет в лентах, если запись глоссария исправили (since) после того, как
-    они ушли. Что в лентах, переводит attach_translations. Меняет только ru; отметка a["again"] — чтобы один раз.
+    они ушли. Что в лентах, переводит attach_translations. Переводит REVIEW_MODEL: новостей
+    десятки, а обычная модель 01.01 написала «Жмириу» и «семерым полицейским освобождены». Меняет только ru; отметка a["again"] — чтобы один раз.
     Запрос упал — попробуем в следующую сборку; перевод отбракован дважды — остаётся старый. Возвращает, скольких спросили."""
     todo = []
     for url, a in archive.items():
@@ -707,13 +708,13 @@ def refresh_archive(archive: dict) -> int:
     done = asked = 0
     for start in range(0, len(todo) if client else 0, BATCH_SIZE):
         batch = todo[start:start + BATCH_SIZE]
-        if not budget.allowed("перевод"):
+        if not budget.allowed("жалобы"):
             break
         try:
             pairs, rejected = [(url, item) for url, item, _ in batch], {}
-            result = translate_batch(client, pairs, rejected=rejected)
+            result = translate_batch(client, pairs, "review", rejected=rejected)
             if left := [(url, item) for url, item in pairs if url not in result]:
-                result |= translate_batch(client, left, "retry", rejected=rejected)
+                result |= translate_batch(client, left, "review", rejected=rejected)
         except Exception as exc:  # noqa: BLE001 — старый перевод остаётся
             print(f"  архив не переведён заново: {type(exc).__name__}: {exc}"[:200], file=sys.stderr)
             continue
