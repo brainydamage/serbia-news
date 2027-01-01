@@ -49,7 +49,8 @@ or if one of them fails, the site is still built.
 | `build.py`, `template.html` | feeds and pages; the template is the whole front end in plain HTML, CSS and JS |
 | `translate.py`, `glossary.json` | translation; names that must be transliterated rather than translated by meaning |
 | `essences.py`, `article_text.py` | article texts for the AI descriptions |
-| `stories.py`, `stories_live.py`, `stories_audit.py` | themes: the rules, the live build and pages, the self-check |
+| `stories.py`, `stories_live.py`, `stories_audit.py` | themes: the rules, the order of steps in a build, the self-check |
+| `themes/` | the parts of the live build: state, requests to Claude and their cost, editor's commands, names, episodes, archive, pages |
 | `theme_card.py`, `fonts/` | preview images of theme pages |
 | `daily.py` | the digest: up to five themes of the day, with a table of how each side covered them |
 | `live.py` | urgent news: a theme picked up by 8+ outlets from 3+ sides within an hour, if Claude finds it urgent; later refutations are posted as corrections |

@@ -13,7 +13,7 @@ import urllib.request
 from pathlib import Path
 
 LIMIT = 500  # после долгого перерыва новых новостей бывает много — берём самые свежие
-STORIES = Path(__file__).parent / "cache" / "stories.json"  # состояние сюжетов (stories_live.STATE_FILE)
+STORIES = Path(__file__).parent / "cache" / "stories.json"  # состояние сюжетов (themes.state.STATE_FILE)
 
 
 def story_of() -> dict:

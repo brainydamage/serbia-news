@@ -7,6 +7,7 @@ import pytest
 import stories
 import stories_audit
 import stories_live
+from themes import state as theme_state
 
 NOW, LATER = "2026-12-30T10:00:00+00:00", "2026-12-30T13:00:00+00:00"
 
@@ -153,16 +154,16 @@ def test_forgets_only_old(two_themes):
     for u in ("b1", "b2"):
         state["items"][u]["seen"] = "2026-12-01T10:00:00+00:00"
     state["stories"]["s1"]["updated"] = "2026-12-01T10:00:00+00:00"
-    stories_live.forget_old(state, vectors, NOW)
+    theme_state.forget_old(state, vectors, NOW)
     assert list(state["stories"]) == ["s0"] and set(vectors) == {"a1", "a2", "a3"}
 
 
 def test_state_survives_disk(two_themes, monkeypatch, tmp_path):
     state, vectors = two_themes
-    monkeypatch.setattr(stories_live, "STATE_FILE", tmp_path / "cache" / "stories.json")
-    monkeypatch.setattr(stories_live, "VECTORS_FILE", tmp_path / "cache" / "v.npz")
-    stories_live.save_state(state, vectors)
-    loaded, loaded_vectors = stories_live.load_state()
+    monkeypatch.setattr(theme_state, "STATE_FILE", tmp_path / "cache" / "stories.json")
+    monkeypatch.setattr(theme_state, "VECTORS_FILE", tmp_path / "cache" / "v.npz")
+    theme_state.save_state(state, vectors)
+    loaded, loaded_vectors = theme_state.load_state()
     assert loaded == state and set(loaded_vectors) == set(vectors)
     assert np.allclose(loaded_vectors["b1"], vectors["b1"], atol=1e-3)
 

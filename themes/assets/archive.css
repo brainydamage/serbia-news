@@ -1,0 +1,13 @@
+.dtop{list-style:none;margin:18px 0 0;padding:0;max-width:880px}
+.dtop li{display:flex;gap:10px;padding:12px 0;border-bottom:1.5px solid var(--soft)}
+.dtop .rank{padding-top:1px}.dtop a{font-weight:700;font-size:17px;color:var(--strong);text-decoration:none}
+.dtop a:hover{text-decoration:underline}.dtop .meta{margin:2px 0 0}
+.dlist{list-style:none;margin:0;padding:0;max-width:880px}.dlist li{padding:5px 0}
+.dlist a{font-weight:700;color:var(--strong);text-decoration:none}.dlist a:hover{text-decoration:underline}
+.dlist .first{color:var(--muted);font-size:14px}
+.sum{max-width:880px;font-size:17px;line-height:1.5;margin:10px 0 14px}
+.indays a{color:var(--muted);font-weight:700}
+.to-arhiv{margin:28px 0 0;font-size:14px;font-weight:700}.to-arhiv a{color:var(--muted);text-decoration:none}
+.arh-q{width:100%;max-width:880px;margin:6px 0 4px;padding:10px 16px;border:1.5px solid var(--soft);border-radius:22px;
+background:var(--bg);color:var(--text);font:inherit;font-size:16px}.arh-q:focus{outline:none;border-color:var(--hover)}
+.dtop .snip{margin:4px 0 0;font-size:14px;color:var(--text)}

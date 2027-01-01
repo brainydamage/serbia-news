@@ -1,5 +1,6 @@
 """Сборка целиком, две подряд, в копии репозитория: ленты → перевод → темы → страницы (fake_build.py)."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -11,10 +12,11 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def build(copy: Path, at: str, mode: str) -> str:
-    run = subprocess.run([sys.executable, copy / "tests" / "fake_build.py", at, mode], cwd=copy, capture_output=True, text=True, timeout=120)
+def build(copy: Path, at: str, mode: str, clean: bool = True, **env) -> str:
+    run = subprocess.run([sys.executable, copy / "tests" / "fake_build.py", at, mode], cwd=copy, capture_output=True, text=True, timeout=120,
+                         env={**os.environ, **env})
     assert run.returncode == 0, run.stderr[-3000:]
-    assert "Traceback" not in run.stderr, run.stderr[-3000:]  # ошибка в темах сборку не роняет, только пишет в лог
+    assert not clean or "Traceback" not in run.stderr, run.stderr[-3000:]  # ошибка в темах сборку не роняет, только пишет в лог
     return run.stderr
 
 
@@ -23,7 +25,7 @@ def site(tmp_path_factory):
     copy = tmp_path_factory.mktemp("repo")
     for path in [*ROOT.glob("*.py"), *ROOT.glob("*.json"), ROOT / "template.html"]:
         shutil.copy(path, copy)
-    for name in ("static", "fonts", "tests"):
+    for name in ("static", "fonts", "tests", "themes"):
         shutil.copytree(ROOT / name, copy / name, ignore=shutil.ignore_patterns("__pycache__"))
     (copy / "stories-commands.json").write_text('{"commands": []}')
     for name in ("t", "dni"):
@@ -95,3 +97,30 @@ def test_second_build_survives_dead_feeds(site):
     assert news(after) == news(before)
     assert sum(bool(s.get("error")) for s in after["sources"]) > 50
     assert len(json.loads((site / "site/themes.json").read_text("utf-8"))["stories"]) == 1
+
+
+def themes_of(site):
+    return json.loads((site / "cache/stories.json").read_text("utf-8"))
+
+
+def test_new_rules_wait_for_permission(site):
+    """Сменились правила раскладки: без разрешения темы остаются как были (раскладка заново — ≈$6)."""
+    before = themes_of(site)
+    log = build(site, "2026-12-30 10:30:00", "rules")
+    after = themes_of(site)
+    assert "раскладываем заново" not in log and after["stories"].keys() == before["stories"].keys()
+    log = build(site, "2026-12-30 10:45:00", "rebuild", STORIES_REBUILD="true")
+    rebuilt = themes_of(site)
+    assert "раскладываем заново: правила изменились" in log and rebuilt["fingerprint"] != before["fingerprint"]
+    assert not rebuilt["stories"].keys() & before["stories"].keys()  # номера тем не повторяются
+    assert len(rebuilt["items"]) == len(before["items"])
+
+
+def test_crash_in_themes_keeps_site_and_state(site):
+    (site / "stories-commands.json").write_text('{"commands": [{"id": 1, "do": "rename", "story": "s0"}]}')
+    state = (site / "cache/stories.json").read_bytes()
+    log = build(site, "2026-12-30 16:30:00", "crash", clean=False, STORIES_REBUILD="true")
+    assert "Сюжеты: ошибка, состояние не сохранено — RuntimeError: модель не отвечает" in log
+    assert (site / "cache/stories.json").read_bytes() == state
+    assert "модель не отвечает" in (site / "site/plot/index.html").read_text("utf-8")
+    assert len(data_of(site / "site/index.html")["sources"]) > 50

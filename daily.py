@@ -45,7 +45,7 @@ MIN_SIDES = 3  # и о которой писали меньше основных
 SHOWN = 6  # сколько новостей каждой стороны видит модель: самые типичные для темы, по одной на издание
 KEEP_DAYS = 7
 LIMIT = 3900  # Telegram берёт до 4096 знаков текста (без разметки); лишние темы с конца — прочь
-SIDES = ["independent", "mainstream", "state", "progov"]  # порядок как на страницах тем (stories_live.SR_SPECTRUM)
+SIDES = ["independent", "mainstream", "state", "progov"]  # порядок как на страницах тем (themes.state.SR_SPECTRUM)
 SIDE_NAMES = {"independent": "критичные к SNS", "mainstream": "крупные порталы", "state": "государственные",
               "progov": "близкие к SNS"}
 SITE = "https://vestomat.rs/ru/#teme"
@@ -471,7 +471,7 @@ def _post(state: dict, vectors: dict, now: str, tz, spend) -> None:
         if not themes:
             print("Сводка дня: тем за сутки нет", file=sys.stderr)
             return
-        if not getattr(spend, "allowed", lambda _: True)("сводка"):  # предохранитель расходов (stories_live.spender)
+        if not getattr(spend, "allowed", lambda _: True)("сводка"):  # предохранитель расходов (themes.model.spender)
             print("Сводка дня: остановлено предохранителем расходов", file=sys.stderr)
             return
         import anthropic

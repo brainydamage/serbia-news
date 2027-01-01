@@ -10,10 +10,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+import anthropic
 import numpy as np
 from freezegun import freeze_time
 
-AT, BROKEN = sys.argv[1], sys.argv[2] == "broken"  # broken — вторая сборка, в которой не открылась ни одна лента, кроме одной
+AT, MODE = sys.argv[1], sys.argv[2]
+BROKEN = MODE == "broken"  # не открылась ни одна лента, кроме одной
+# rules — сменились правила раскладки; rebuild — то же, и раскладка заново разрешена; crash — модель не отвечает темам
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ["ANTHROPIC_API_KEY"] = "test"
 
@@ -59,6 +62,11 @@ class Model:
         return SimpleNamespace(usage=usage, stop_reason="end_turn", content=[SimpleNamespace(type="text", text=json.dumps(answer))])
 
 
+class CrashedModel(Model):
+    def create(self, **request):
+        raise RuntimeError("модель не отвечает")
+
+
 def embed(texts):
     """Новости о пожаре похожи (≈0.93), остальные — нет."""
     out = []
@@ -79,7 +87,6 @@ def refuse(*args, **kwargs):
 def main() -> int:
     import build
     import stories
-    import stories_live
     import translate
 
     feeds = [s["feed"] for sec in json.loads(build.SOURCES.read_text("utf-8"))["sections"] if sec["id"] != "trends" for s in sec["sources"]]
@@ -96,7 +103,10 @@ def main() -> int:
     socket.socket.connect = refuse
     build.fetch = fetch
     stories.embed = embed
-    stories_live.make_client = Model
+    client = CrashedModel if MODE == "crash" else Model
+    anthropic.Anthropic = lambda **_: client()
+    if MODE in ("rules", "rebuild"):
+        stories.LAYOUT_VERSION += 1
     translate.connect = lambda: (SimpleNamespace(AuthenticationError=type("AuthenticationError", (Exception,), {})), Model())
     return build.main()
 
