@@ -112,15 +112,15 @@ def _meta(r: Reader, t: Theme) -> str:
             f'{r.L["since"]} {local(t.created, "%d.%m.")}')
 
 
-def _balance(r: Reader, t: Theme) -> str:
+def balance(r: Reader, per_camp: Counter) -> str:
     """«Писали». Стороны — только писали или нет, без чисел. Полоса долей всегда «побеждала» сторону, где больше изданий,
     а дроби (10/11) занижали: еженедельники (Radar) вне новостного цикла, колонки слияние иногда не берёт.
     Не писавшая основная сторона — приглушённо «nisu pisali». Остальные разделы — списком названий."""
-    sides = [f'<span>{dot(c)}{r.camp(c)}</span>' if t.per_camp.get(c) else
+    sides = [f'<span>{dot(c)}{r.camp(c)}</span>' if per_camp.get(c) else
              f'<span class="none">{dot(c)}{r.camp(c)}: {r.L["silent"]}</span>' for c in r.news.core]
     # стороны парами, пара не разрывается: строка переносится 2 + 2, а не одна сторона на новую строку
     pairs = "".join(f'<span class="pair">{"".join(sides[i:i + 2])}</span>' for i in range(0, len(sides), 2))
-    others = [r.camp(c) for c, _ in t.camps if c not in r.news.core]
+    others = [r.camp(c) for c in sorted(per_camp, key=r.news.place) if c not in r.news.core]
     rest = f'<span class="rest">{r.L["others"]} {" · ".join(others)}</span>' if others else ""
     return f'<p class="cov"><span class="what">{r.L["wrote"]}</span><span class="sides">{pairs}</span>{rest}</p>'
 
@@ -129,7 +129,7 @@ def card(r: Reader, t: Theme) -> str:
     """Тема в списке /{lang}/plot/: номер, заголовок, какие стороны писали, SR_FIRST новостей и ссылка на страницу."""
     label = f'{r.L["all"]} {count(len(t.news), *r.L["news"])}' if len(t.news) > SR_FIRST else r.L["page"]
     return (f'<article class="story" id="{t.sid}"><div class="lhs"><h2><span class="rank">{t.rank}</span><a href="{t.slug}/" '
-            f'target="_blank">{e(t.title)}</a></h2><div class="indent"><p class="meta">{_meta(r, t)}</p>{_balance(r, t)}</div></div>'
+            f'target="_blank">{e(t.title)}</a></h2><div class="indent"><p class="meta">{_meta(r, t)}</p>{balance(r, t.per_camp)}</div></div>'
             f'<div class="rhs indent">{r.rows(t.preview)}<a class="all" href="{t.slug}/" target="_blank">{label} →</a></div></article>')
 
 
@@ -228,6 +228,32 @@ def url_of(r: Reader, t: Theme) -> str:
     return f"{SITE_URL}/{r.lang}/plot/{t.slug}/"
 
 
+# Страницу темы открываем поисковикам, если о ней писало столько изданий. Она остаётся по тому же адресу и после ухода
+# темы из топа (past_pages.py), поэтому порог не даёт копиться мелочи: 02.01 под него попали 20 из 30 тем топа и 397 из
+# 629 архивных
+OPEN_FROM = 10
+# темы, которые закрыли от поиска по просьбе (написали на kontakt@vestomat.rs): номера «s123», без имён — репозиторий
+# публичный
+CLOSED: set[str] = set()
+
+
+def is_open(sid: str, slug: str, outlets: int) -> bool:
+    return outlets >= OPEN_FROM and slug != sid and sid not in CLOSED
+
+
+def about(r: Reader, per_camp: Counter, outlets: int, news: int) -> str:
+    """Описание страницы для поисковой выдачи, пока у темы нет итога: сколько изданий и какие стороны писали."""
+    sides = ", ".join(r.camp_names.get(c, c) for c in sorted(per_camp, key=r.news.place))
+    return f'{r.L["kicker"]}: {count(outlets, *r.L["outlets"])}, {count(news, *r.L["news"])}. {r.L["wrote"]} {sides}.'
+
+
+def search_tags(r: Reader, slug: str, text: str) -> str:
+    """Теги открытой страницы: описание, постоянный адрес и та же страница на другом языке."""
+    here = f"{SITE_URL}/{r.lang}/plot/{slug}/"
+    links = "".join(f'<link rel="alternate" hreflang="{lang}" href="{SITE_URL}/{lang}/plot/{slug}/">' for lang in ("sr", "ru"))
+    return f'<meta name="description" content="{e(text)}"><link rel="canonical" href="{here}">{links}'
+
+
 def og_tags(r: Reader, t: Theme) -> str:
     """Превью ссылки (Telegram, WhatsApp). Рисует и картинку card.png; адрес её — с версией: мессенджеры кэшируют превью."""
     stats = f'{count(t.outlets, *r.L["outlets"])} · {count(len(t.news), *r.L["news"])}'
@@ -256,11 +282,13 @@ def page(r: Reader, t: Theme, og: str, before: str, after: str) -> str:
     note, big_script = _big_script(r) if t.big else ("", "")
     back = f'<a href="../{before}/">← {L["prev"]}</a>' if before else "<span></span>"
     forth = f'<a href="../{after}/">{L["next"]} →</a>' if after else "<span></span>"
-    return f"""{r.head(f"{t.title} — Vestomat", f"{t.slug}/", og)}
+    opened = is_open(t.sid, t.slug, t.outlets)
+    tags = search_tags(r, t.slug, about(r, t.per_camp, t.outlets, len(t.news))) if opened else ""
+    return f"""{r.head(f"{t.title} — Vestomat", f"{t.slug}/", tags + og, index=opened)}
 <a class="back" href="{L["home"]}#teme">← {L["title"]}</a>
 <h1>{e(t.title)}</h1>
 <p class="meta">{t.rank}. {L["nth"]} · {_meta(r, t)} · {L["last"]} {local(t.updated, "%d.%m.")} {L["at"]} {local(t.updated, "%H:%M")} {share}</p>
-{"" if chips else _balance(r, t)}
+{"" if chips else balance(r, t.per_camp)}
 <div class="seg" role="group">{by_ep}<button data-show="time" aria-pressed="{"false" if t.eps else "true"}">{L["by_time"]}</button><button data-show="camps" aria-pressed="false">{L["by_side"]}</button></div>
 {chips}{note}
 {eps}

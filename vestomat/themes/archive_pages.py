@@ -15,16 +15,18 @@ ARHIV_SEARCH = script("archive-search.js")
 ARHIV_VIEW = script("archive-view.js")
 
 
-def arhiv_pages(reader: Reader, shown: list[str], days: list[dict]) -> None:
+def arhiv_pages(reader: Reader, shown: list[str], days: list[dict], past: set[str]) -> None:
     """/{lang}/arhiv/ — дни по месяцам, /{lang}/arhiv/<день>/ — темы дня, /{lang}/arhiv/tema/ — архивная тема (ARHIV_VIEW).
-    Ссылка темы дня — на её страницу, если тема сейчас в топе, иначе — на архивную."""
+    Ссылка темы дня — на её страницу, если тема сейчас в топе или осталась после ухода (past — past_pages.py), иначе — на
+    архивную."""
     e, state, lang, L, head = html.escape, reader.news.state, reader.lang, reader.L, reader.head
     root = ROOT / "site" / lang / "arhiv"
     page_slug = {sid: arhiv_key(state, sid) for sid in shown}
 
     def link(t: dict) -> str:
         sid = t["sid"] if t["sid"] in state["stories"] else ""
-        return f'/{lang}/plot/{page_slug[sid]}/' if sid in page_slug else f'/{lang}/arhiv/tema/#{t["slug"]}'
+        slug = page_slug.get(sid) or (t["slug"] if t["slug"] in past else "")
+        return f'/{lang}/plot/{slug}/' if slug else f'/{lang}/arhiv/tema/#{t["slug"]}'
 
     def long_day(day: str) -> str:
         d = datetime.fromisoformat(day).date()

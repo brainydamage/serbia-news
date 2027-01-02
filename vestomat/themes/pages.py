@@ -1,15 +1,16 @@
 """Страницы тем для читателей: /sr/plot/, /ru/plot/ и themes.json — вид «Темы» на главной. Шапка и строки новостей —
-reader.py, карточка и страница одной темы — theme_page.py, архив — archive_pages.py."""
+reader.py, карточка и страница одной темы — theme_page.py, страницы ушедших тем — past_pages.py,
+архив — archive_pages.py."""
 import json
 import sys
 import traceback
 from datetime import datetime, timedelta, timezone
 
 from vestomat import stories
-from vestomat.themes import theme_page
+from vestomat.themes import past_pages, theme_page
 from vestomat.themes.archive import write_arhiv
 from vestomat.themes.archive_pages import arhiv_pages
-from vestomat.themes.reader import News, Reader, e, local
+from vestomat.themes.reader import News, Reader, local
 from vestomat.themes.state import PAGE_WINDOW, ROOT, page_stories
 from vestomat.themes.theme_page import Theme
 
@@ -61,6 +62,7 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
     except Exception:  # noqa: BLE001 — без архива страницы тем всё равно нужны
         traceback.print_exc()
         days = None
+    readers, top = [], []
     for lang in ("sr", "ru"):
         reader = Reader(news, lang)
         themes = [theme_page.theme_of(reader, vectors, sid, k) for k, sid in enumerate(shown, 1)]
@@ -68,12 +70,21 @@ def _write_reader(state: dict, vectors: dict, archive: dict) -> None:
         if lang == "sr":  # оба заголовка есть уже здесь: русский — ru_title
             shifts = rank_shifts(state, shown, now)
             data = {"built": now, "stories": [_for_main(news, t, shifts[t.sid]) for t in themes]}
-        if days is not None:
-            try:
-                arhiv_pages(reader, shown, days)
-            except Exception:  # noqa: BLE001
-                traceback.print_exc()
-                print("Сюжеты: страницы архива не обновились", file=sys.stderr)
+            top = themes
+        readers.append(reader)
+    if days is not None:
+        past = set()
+        try:
+            past = past_pages.write_past(readers, top)
+        except Exception:  # noqa: BLE001 — архив без них целый: ссылки ведут на его страницу темы
+            traceback.print_exc()
+            print("Сюжеты: страницы ушедших тем не обновились", file=sys.stderr)
+        try:
+            for reader in readers:
+                arhiv_pages(reader, shown, days, past)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            print("Сюжеты: страницы архива не обновились", file=sys.stderr)
     THEMES_FILE.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
 
 
@@ -108,12 +119,7 @@ def _hub(r: Reader, themes: list[Theme]) -> str:
 
 def _redirect(r: Reader, t: Theme, og: str) -> str:
     """Старый адрес темы (sNNN) ведёт на новый; og — чтобы превью ссылки не пропало."""
-    target = theme_page.url_of(r, t)
-    return (f'<!doctype html><html lang="{r.L["html_lang"]}"><head><meta charset="utf-8">'
-            f'<meta name="robots" content="noindex,nofollow"><title>{e(t.title)} — Vestomat</title>{og}'
-            f'<link rel="canonical" href="{target}"><meta http-equiv="refresh" content="0;url={target}"></head>'
-            f'<body><a href="{target}">{e(t.title)}</a>'
-            f'<script>location.replace({json.dumps(target)} + location.search + location.hash)</script></body></html>')
+    return past_pages.redirect(r, theme_page.url_of(r, t), t.title, '<meta name="robots" content="noindex,nofollow">', og)
 
 
 def _for_main(news: News, t: Theme, shift: int | None) -> dict:

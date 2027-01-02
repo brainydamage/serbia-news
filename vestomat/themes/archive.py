@@ -1,5 +1,6 @@
 """Архив ушедших тем: записи тем, итоги, топ каждого дня, строки поиска (ветка arhiv, на сайте — /arhiv/)."""
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,14 +15,15 @@ from vestomat.themes.state import ARHIV_DIR, FORGET, LOCAL_TZ, ROOT, _when, head
 # с итогом от модели, в ветке arhiv (в сборке — папка ARHIV_DIR, коммитит её build.yml). Тема, влитая в другую, —
 # запись-перенаправление {"to": куда}. 404.html со старого /ru/plot/<адрес>/ ведёт на ту же тему: страница темы, если
 # она снова в топе, иначе — архивная страница /ru/arhiv/tema/#<адрес>. Топ каждого дня — в ветке, dni/<день>.json,
-# страницы дней — /ru/arhiv/<день>/. Адрес архивной темы новой теме не достаётся (name_slugs).
+# страницы дней — /ru/arhiv/<день>/. У темы, о которой писало много изданий, с 02.01 по старому адресу остаётся своя
+# страница (past_pages.py), 404.html — для остальных. Адрес архивной темы новой теме не достаётся (name_slugs).
 # Хранится только JSON: страницы тем целиком — 12–25 ГБ в год, больше лимита GitHub Pages (1 ГБ); JSON — 100–200 МБ
 ARHIV_SITE = ROOT / "site" / "arhiv"
 ARHIV_NEWS = 24  # сколько заголовков темы видит модель для итога: половина равномерно по времени, половина типичных
 SUMMARY_PROMPT = """Ты пишешь итог темы для архива агрегатора новостей о Сербии. Тема ушла из новостей; читатель откроет её через недели или месяцы и должен за десять секунд понять, что было.
 Вход — JSON: theme — название темы по-русски, from и to — даты первой и последней новости, count — сколько было новостей, news — заголовки и пересказы новостей темы по-русски (часть — самые типичные, часть — равномерно по времени, по порядку).
 Верни:
-- ru — итог по-русски, 1–2 предложения: что произошло и чем кончилось или на чём остановилось к последней новости. Только то, что есть в новостях: без оценок, догадок и общих слов («вызвало широкий резонанс»). Даты — только если они важны для сути;
+- ru — итог по-русски, 1–2 предложения: что произошло и чем кончилось или на чём остановилось к последней новости. Только то, что есть в новостях: без оценок, догадок и общих слов («вызвало широкий резонанс»). Даты — только если они важны для сути. О самих новостях не пиши («новости темы на этом заканчиваются», «подробностей в новостях нет»): чем кончилось, неизвестно — закончи последним известным фактом;
 - sr — тот же итог по-сербски, латиницей;
 - title_sr — название темы по-сербски, латиницей: точный перевод theme. Имена — в сербском написании (Vučić, Čupić, REM)."""
 SUMMARY_SCHEMA = {
@@ -32,7 +34,7 @@ SUMMARY_SCHEMA = {
 }
 
 
-def _arhiv_write(path: Path, data: dict) -> None:
+def _arhiv_write(path: Path, data: dict | list) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), "utf-8")
 
@@ -82,6 +84,46 @@ def summarize(state: dict, vectors: dict, sid: str, ask) -> dict:
     except Exception as exc:  # noqa: BLE001
         print(f"Сюжеты: итог {sid} для архива не получен — {type(exc).__name__}: {exc}"[:300], file=sys.stderr)
         return {}
+
+
+# До 02.01 половина итогов кончалась фразой о самих новостях: «Других подробностей в новостях темы нет», «Новости темы на
+# этом заканчиваются». Читателю она ничего не говорит — снимаем. Оговорки о достоверности (KEEP_RE) остаются: без них
+# чужое утверждение выглядело бы фактом
+ABOUT_NEWS_RE = re.compile(
+    r"новост(и|ь|ях|ей|ям)\s+(темы|по (этой )?теме|о теме)|(в|по)\s+(этих |самих |последних |доступных )?новостях|"
+    r"тем[аеы] (на этом )?(остановил|закончил|завершил|обрыва|заканчива|завершает)|на этом (тема|новости|сообщения)|"
+    r"^(других|больше|дальнейш|иных|более)[^.]*\b(нет|не было|не сообщалось)\.?$|"
+    r"\bvesti(ma)?\s+(o (ovoj )?temi|u temi|teme|iz teme)|\bu (ovim |tim |dostupnim |poslednjim )?vestima\b|"
+    r"tem[aeiu] se (tu |ovde |na tome )?(zavr|zaustav)|na tome (se )?(tema|vesti)|"
+    r"^(drugih|više|daljih|ostalih|novih)[^.]*\b(nema|nije bilo|nisu)\b", re.I)
+KEEP_RE = re.compile(r"расследован|следстви|istrag|подтвер|опроверг|со слов|утвержд|обвин|приговор|также|potvr|demant|prema rečima|tvrd|optuž|presud|takođe", re.I)
+SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=[«„\"A-ZА-ЯЁČĆŠŽĐ0-9])")
+CLAUSE_RE = re.compile(r"(;\s+|,\s+(?=(?:и|а|но|i|a|ali|dok)\s))")
+
+
+def tidy_summary(text: str) -> str:
+    """Итог без фраз о самих новостях; первая фраза — суть, её не трогаем."""
+    about = lambda part: ABOUT_NEWS_RE.search(part) and not KEEP_RE.search(part)
+    first, *rest = SENTENCE_RE.split(text.strip())
+    out = [first]
+    for sentence in rest:
+        kept, *more = CLAUSE_RE.split(sentence)
+        if about(kept):
+            continue
+        for sep, clause in zip(more[::2], more[1::2]):
+            if about(clause):
+                kept = kept.rstrip(" .") + "."
+                break
+            kept += sep + clause
+        out.append(kept)
+    return " ".join(out)
+
+
+def tidy_record(record: dict, field: str = "summary") -> bool:
+    """Чистит итоги записи темы (или строки поиска — field "s"); изменилось ли что-нибудь."""
+    was = record.get(field) or {}
+    record[field] = {lang: tidy_summary(text) for lang, text in was.items()}
+    return record[field] != was
 
 
 # Поиск по архиву (/ru/arhiv/): строка темы — адрес, названия, итог, даты, число новостей. Замороженные — в ветке,
@@ -149,7 +191,7 @@ def archive_gone(state: dict, vectors: dict, ask, now: str, everything: bool = F
         elif everything or state["stories"][sid]["updated"] < cutoff:
             record = theme_record(state, sid)
             if summary := summarize(state, vectors, sid, ask):
-                record["summary"] = {"ru": summary["ru"], "sr": summary["sr"]}
+                record["summary"] = {"ru": tidy_summary(summary["ru"]), "sr": tidy_summary(summary["sr"])}
                 record["sr"] = record["sr"] or summary["title_sr"]
             record["frozen"] = now
             _arhiv_write(ARHIV_DIR / "t" / f"{key}.json", record)
@@ -216,6 +258,11 @@ def write_arhiv(state: dict, shown: list[str]) -> list[dict]:
     # поиск: живые темы — отдельным файлом, месяцы архива — списком, от новых к старым
     _arhiv_write(ARHIV_SITE / "idx" / "live.json", live)
     months = sorted((p.stem for p in (ARHIV_SITE / "idx").glob("????-??.json")), reverse=True)
+    for month in months:  # итоги, написанные до tidy_summary
+        rows = json.loads((ARHIV_SITE / "idx" / f"{month}.json").read_text("utf-8"))
+        for row in rows:
+            tidy_record(row, "s")
+        _arhiv_write(ARHIV_SITE / "idx" / f"{month}.json", rows)
     _arhiv_write(ARHIV_SITE / "idx" / "months.json", months)
     days = []
     for path in sorted((ARHIV_DIR / "dni").glob("*.json")) if (ARHIV_DIR / "dni").is_dir() else []:

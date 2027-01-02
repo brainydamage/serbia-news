@@ -5,7 +5,7 @@ import re
 import pytest
 
 from vestomat import stories, theme_card
-from vestomat.themes import episodes, pages, theme_page
+from vestomat.themes import archive, archive_pages, episodes, pages, past_pages, theme_page
 from vestomat.themes.reader import News, Reader
 from vestomat.themes.reader_texts import READER
 
@@ -211,3 +211,111 @@ def test_front_page_data(state):
     assert fire["title"] == {"sr": "Požar", "ru": "Пожар"} and fire["slug"] == "pozar" and fire["shift"] == 2
     assert fire["wrote"] == [c for c in r.news.core if c in ("state", "progov")]
     assert [(i["url"], i["sr"], i["ru"]) for i in fire["items"]] == [(u, f"Вест {u}", f"Новость {u}") for u in ("a3", "a2", "a1")]
+
+
+def record(sid, slug, outlets, summary=None, **more):
+    news = [[f"2026-12-{10 + k % 5:02}T09:0{k % 10}:00+00:00", f"Издание {k % outlets}", ("state", "progov", "independent")[k % 3],
+             f"Новость <{k}>", f"Vest {k}", f"https://x.rs/{k}?a=1&b={k}"] for k in range(30)]
+    return {"sid": sid, "slug": slug, "ru": f"Тема {slug}", "sr": f"Tema {slug}", "updated": "2026-12-14T09:00:00+00:00",
+            "days": ["2026-12-12"], "news": sorted(news), **({"summary": summary} if summary else {"live": True}), **more}
+
+
+@pytest.fixture
+def past(state, site, monkeypatch):
+    """Архив на сайте: темы из топа, ушедшие большая и мелкая, ещё живая, закрытая по просьбе, влитые и без адреса."""
+    arhiv = site / "arhiv"
+    (arhiv / "t").mkdir(parents=True)
+    records = {"pozar": record("s0", "pozar", 20), "s0": {"see": "pozar"},
+               "velika": record("s2", "velika", 12, {"ru": "Суть «раз». Других подробностей в новостях темы нет.", "sr": "Suština."}),
+               "mala": record("s3", "mala", 9, {"ru": "Мелочь.", "sr": "Sitnica."}), "ziva": record("s4", "ziva", 10),
+               "zatvorena": record("s5", "zatvorena", 20), "s6": record("s6", "s6", 20), "s2": {"see": "velika"},
+               "stara": {"to": "s9", "sid": "s8"}, "s9": {"to": "velika", "sid": "s9"}, "u-maloj": {"to": "mala", "sid": "s7"},
+               "u-pozar": {"to": "s0", "sid": "s10"}, "krug": {"to": "krug2"}, "krug2": {"to": "krug"}}
+    for key, data in records.items():
+        (arhiv / "t" / f"{key}.json").write_text(json.dumps(data), "utf-8")
+    monkeypatch.setattr(past_pages, "ARHIV_SITE", arhiv)
+    monkeypatch.setattr(past_pages, "ROOT", site)
+    monkeypatch.setattr(past_pages, "SITEMAP", site / "sitemap-themes.xml")
+    monkeypatch.setattr(theme_page, "CLOSED", {"s5"})
+    readers = [reader(state, lang) for lang in ("sr", "ru")]
+    top = themes(readers[0])
+    top[0].outlets = 10
+    assert past_pages.write_past(readers, top) == {"velika", "ziva"}
+    return site
+
+
+def test_past_theme_keeps_its_address(past):
+    assert {p.parent.name for p in (past / "ru/plot").glob("*/index.html")} == {"velika", "ziva", "stara", "u-pozar"}
+    page = (past / "ru/plot/velika/index.html").read_text("utf-8")
+    assert "<h1>Тема velika</h1>" in page and "noindex" not in page and "Итог написан ИИ" in page and "mailto:kontakt@vestomat.rs" in page
+    assert '<p class="sum">Суть «раз».</p>' in page and '<meta name="description" content="Суть «раз».">' in page
+    assert '<link rel="canonical" href="https://vestomat.rs/ru/plot/velika/">' in page
+    for lang in ("sr", "ru"):
+        assert f'hreflang="{lang}" href="https://vestomat.rs/{lang}/plot/velika/"' in page
+    assert page.count('class="item"') == past_pages.PAST_NEWS and "Новость &lt;" in page and "Новость <" not in page
+    assert 'href="/ru/arhiv/tema/#velika">Все 30 новостей →' in page and 'href="/ru/arhiv/2026-12-12/">12.12.' in page
+    days = re.findall(r'<h3 class="group">\D+(\d+)', page)
+    assert days == sorted(set(days), reverse=True)
+    serbian = (past / "sr/plot/velika/index.html").read_text("utf-8")
+    assert "<h1>Tema velika</h1>" in serbian and ">Vest " not in serbian.split("<h1>")[0] and "Vest 29" in serbian and "Новость" not in serbian
+
+
+def test_past_page_is_light(past):
+    page = (past / "ru/plot/velika/index.html").read_text("utf-8")
+    assert "<style>" not in page and "<script>" not in page and len(page.encode()) < 20_000
+    for address in re.findall(r'(?:href|src)="/(ru/arhiv/[a-z]+\.(?:css|js))\?v=', page):
+        assert (past / "site" / address).stat().st_size > 1000
+    assert page.index("winter.js") < page.index("<header") < page.index("page.js")
+
+
+def test_live_theme_outside_the_top(past):
+    page = (past / "ru/plot/ziva/index.html").read_text("utf-8")
+    assert READER["ru"]["live"] in page and "Итог написан" not in page
+    assert '<meta name="description" content="Как об этом пишут в Сербии: 10 изданий, 30 новостей. Писали:' in page
+
+
+def test_merged_theme_leads_to_the_last_one(past):
+    for key, target in (("stara", "velika"), ("u-pozar", "pozar")):
+        page = (past / "sr/plot" / key / "index.html").read_text("utf-8")
+        assert f'content="0;url=https://vestomat.rs/sr/plot/{target}/"' in page and "noindex" not in page
+
+
+def test_themes_sitemap(past):
+    text_ = (past / "sitemap-themes.xml").read_text("utf-8")
+    places = re.findall(r"<loc>https://vestomat.rs/(\w\w)/plot/([^/]+)/</loc><lastmod>", text_)
+    assert sorted(places) == [(lang, slug) for lang in ("ru", "sr") for slug in ("pozar", "velika", "ziva")]
+    assert "sitemap-themes.xml" in (archive.ROOT / "static/robots.txt").read_text("utf-8")
+
+
+def test_big_live_theme_is_open_to_search(state):
+    r = reader(state)
+    fire, roads = themes(r)
+    fire.outlets = roads.outlets = theme_page.OPEN_FROM
+    page = theme_page.page(r, fire, "<og>", "", "")
+    assert "noindex" not in page and 'rel="canonical" href="https://vestomat.rs/ru/plot/pozar/"' in page and "<og>" in page
+    assert "noindex" in theme_page.page(r, roads, "", "", "")  # адреса-слова ещё нет
+    fire.outlets -= 1
+    small = theme_page.page(r, fire, "", "", "")
+    assert "noindex" in small and "canonical" not in small
+
+
+@pytest.mark.parametrize(("was", "now"), [
+    ("Пожар в Нише. Других подробностей в новостях темы нет.", "Пожар в Нише."),
+    ("Пожар в Нише. Двое ранены; других подробностей в новостях темы нет.", "Пожар в Нише. Двое ранены."),
+    ("Požar u Nišu. Vesti o ovoj temi se na tome završavaju.", "Požar u Nišu."),
+    ("Požar u Nišu. Dvoje je povređeno, a drugih detalja u vestima nema.", "Požar u Nišu. Dvoje je povređeno."),
+    ("Обвинили министра. Подтверждения его слов в новостях нет.", "Обвинили министра. Подтверждения его слов в новостях нет."),
+    ("Суд отложил дело. По последним новостям, заседание назначено на март.", "Суд отложил дело. По последним новостям, заседание назначено на март."),
+    ("Других подробностей в новостях темы нет.", "Других подробностей в новостях темы нет.")])
+def test_summary_without_words_about_news(was, now):
+    assert archive.tidy_summary(was) == now
+
+
+def test_archive_leads_to_the_lasting_page(state, site, monkeypatch):
+    monkeypatch.setattr(archive_pages, "ROOT", site)
+    day = lambda sid, slug: {"sid": sid, "slug": slug, "ru": slug, "sr": slug, "news": 1, "outlets": 1}
+    days = [{"day": "2026-12-12", "themes": [day("s0", "pozar"), day("s77", "velika"), day("s78", "mala")]}]
+    archive_pages.arhiv_pages(reader(state), ["s0", "s1"], days, {"velika"})
+    page = (site / "site/ru/arhiv/2026-12-12/index.html").read_text("utf-8")
+    assert re.findall(r'<span class="rank">\d</span><div><a href="([^"]+)"', page) == [
+        "/ru/plot/pozar/", "/ru/plot/velika/", "/ru/arhiv/tema/#mala"]

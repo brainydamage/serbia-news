@@ -56,9 +56,10 @@ def plate_parts() -> tuple[str, str]:
 # Плашка на страницах тем: строки уже в HTML, скрипт навешивает на них ту же плашку, что на главной (wirePlate).
 # Данные новостей (оригинал, подводка, перевод, tx) — в PLATE, только для новостей этой страницы. Вокруг кода из шаблона —
 # то, что на главной берётся из остального скрипта: состояние, статистика, высота липкой шапки
-PLATE_SCRIPT = script("plate.js") + """
+COUNTER = """
 <script data-goatcounter="https://vestomat.goatcounter.com/count" async src="https://gc.zgo.at/count.v5.js"
         integrity="sha384-atnOLvQb9t+jTSipvd75X2yginT4PjVbqDdlJAmxMm+wYElFmeR6EmLP5bYeoRVQ" crossorigin="anonymous"></script>"""
+PLATE_SCRIPT = script("plate.js") + COUNTER
 SR_HEAD = """<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">{robots}
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#282c35" media="(prefers-color-scheme: dark)">
@@ -155,10 +156,14 @@ class Reader:
 
     def row(self, u: str) -> str:
         """Строка новости. Разметка — как у главной (li.item > .row): нажатие раскрывает под ней ту же плашку (plate)."""
-        it, when = self.news.item(u), self.news.when(u)
-        return (f'<li class="item" data-s="{e(it["section"])}"><div class="row"><time class="time" datetime="{e(when)}">'
+        it = self.news.item(u)
+        return self.line(u, it["section"], it["source"], self.title(u), self.news.when(u))
+
+    @staticmethod
+    def line(u: str, section: str, source: str, title: str, when: str) -> str:
+        return (f'<li class="item" data-s="{e(section)}"><div class="row"><time class="time" datetime="{e(when)}">'
                 f'{local(when, "%H:%M")}</time><a class="head" href="{e(u)}" target="_blank" rel="noopener" draggable="false">'
-                f'<span class="src">{dot(it["section"])}{e(it["source"])}</span>{e(self.title(u))}</a></div></li>')
+                f'<span class="src">{dot(section)}{e(source)}</span>{e(title)}</a></div></li>')
 
     def rows(self, urls: list[str]) -> str:
         return f'<ul class="items">{"".join(self.row(u) for u in urls)}</ul>'
@@ -178,8 +183,8 @@ class Reader:
     def head(self, title: str, here: str, og: str = "", base: str = "plot", index: bool | None = None) -> str:
         """Начало страницы до её содержания. Шапка — как на главной: иконка и название сайта, язык, вид («Темы» выбран).
         here — путь этой страницы внутри /{lang}/{base}/, переключатель языка ведёт на ту же страницу другого языка.
-        index — пускать ли поисковики; по умолчанию — только на хабы /sr/plot/ и /ru/plot/ (here пустой): их адрес
-        вечный, а страница темы пропадает (404), когда тема уходит."""
+        index — пускать ли поисковики; по умолчанию — только на хабы /sr/plot/ и /ru/plot/ (here пустой): страницы
+        мелких тем пропадают (404), когда тема уходит, а крупных — остаются (theme_page.is_open)."""
         robots = "" if (not here if index is None else index) else '<meta name="robots" content="noindex,nofollow">'
         return SR_HEAD.format(title=e(title), style=self.style, lang=self.L["html_lang"], site=self._site(here, base),
                               robots=robots + og)

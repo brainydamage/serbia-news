@@ -3,3 +3,4 @@ User-agent: *
 Allow: /
 
 Sitemap: https://vestomat.rs/sitemap.xml
+Sitemap: https://vestomat.rs/sitemap-themes.xml

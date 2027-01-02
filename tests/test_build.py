@@ -85,6 +85,7 @@ def test_theme_pages(site):
 def test_service_files(site):
     assert (site / "site/CNAME").exists() == (ROOT / "static/CNAME").exists()
     assert "https://vestomat.rs/ru/" in (site / "site/sitemap.xml").read_text("utf-8")
+    assert "</urlset>" in (site / "site/sitemap-themes.xml").read_text("utf-8")
     assert json.loads((site / "site/version.json").read_text("utf-8"))["outlets"] > 50
 
 
