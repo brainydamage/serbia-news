@@ -287,6 +287,12 @@ jobs:
           path: site
           name: github-pages-${{ github.run_attempt }}
 
+      # карта тем, которая сейчас на сайте: по ней после выкладки видно, какие темы новые
+      - name: Remember live sitemap
+        continue-on-error: true
+        timeout-minutes: 1
+        run: python -m vestomat.indexnow before
+
       # бывает, что деплой сразу после загрузки не видит архив («No artifacts named github-pages») — у GitHub
       # он появляется не мгновенно. Тогда ждём и пробуем ещё раз, а не роняем сборку
       - id: deploy
@@ -304,18 +310,11 @@ jobs:
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
 
-      # IndexNow: сообщаем Bing и Яндексу, что страницы обновились. Ключ публичный по устройству протокола —
-      # он лежит в static/<ключ>.txt. При пуше — всегда; запуски от cron-job.org (каждые 15 минут) — раз в 6 часов,
-      # чтобы не выглядеть спамом
+      # Bing и Яндексу — о новых темах сразу, о главных страницах раз в 6 часов (vestomat/indexnow.py)
       - name: Ping IndexNow
-        run: |
-          hour=$(( 10#$(date -u +%H) )); minute=$(( 10#$(date -u +%M) ))
-          if [ "${{ github.event_name }}" != "push" ] && { [ $((hour % 6)) -ne 0 ] || [ $minute -ge 15 ]; }; then
-            echo "пропуск: вне пуша пингуем раз в 6 часов"; exit 0
-          fi
-          curl -sS -o /dev/null -w "IndexNow: HTTP %{http_code}\n" -X POST https://api.indexnow.org/indexnow \
-            -H "Content-Type: application/json; charset=utf-8" \
-            -d '{"host":"vestomat.rs","key":"d3b6a840f51628e8e129112b16884cfe","keyLocation":"https://vestomat.rs/d3b6a840f51628e8e129112b16884cfe.txt","urlList":["https://vestomat.rs/","https://vestomat.rs/ru/"]}' || true
+        continue-on-error: true
+        timeout-minutes: 1
+        run: python -m vestomat.indexnow send
 
       # три сборки подряд упали — одно сообщение в Telegram (worker /build), первая удачная после — «снова проходят».
       # Отменённые (их отменяет очередь, concurrency) в счёт не идут. Сам запуск уже закончен как failure/success: шаг идёт последним
